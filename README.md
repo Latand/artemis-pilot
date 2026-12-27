@@ -58,7 +58,7 @@ Current limits:
 - **Stellar evolution:** Sun-only stellar evolution changes rendered state and contact radii while solar gravitational mass stays fixed. Created gas/star systems have their own documented reduced model.
 - **Gravitational waves:** merger energy bookkeeping omits waveform generation and strain propagation.
 - **Gravity scale:** bounded local active gravity; no galaxy-wide N-body integration or mutual stellar backreaction in M31's prescribed disk.
-- **Halo model:** the NFW application remains under R2 physics review. Bound-system handling suppresses much of the applied effect in disk-regime states.
+- **Halo model:** the NFW application remains under R2 physics review. Bound-system handling suppresses much of the applied effect in disk-regime states. In Explore, open **Gravity → Dark matter map** for the [Local Group overlay and comparisons](docs/dark-halos.md).
 - **Performance:** resource caps bound active work. Software-rendered browser captures establish behavior and appearance. Those route runs have not met the 50 ms transition target; hardware smoothness remains unverified. Dense gravity-flow overlays can still obscure a view.
 
 ## Controls
@@ -78,7 +78,7 @@ Current limits:
 | 1–9 | Time presets through one year per second |
 | , / . | Decrease/increase time rate, up to one billion years per second |
 | P / G / Shift+G | Trajectory prediction / gravity-flow view / constellation guides |
-| O / Shift+O | Dark-energy expansion / modeled Milky Way halo |
+| O / Shift+O | Dark-energy expansion / halo gravity for flight and flow |
 | K / L / Shift+L | Quicksave / quickload / expedition log |
 | Shift+S | Travel simulations menu |
 | H / M | Help / mute |

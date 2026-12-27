@@ -35,7 +35,7 @@
 // camera-relative positions stay exact at any distance.
 import * as THREE from "three";
 import { coarsenGalaxyWells, flowMassFromMagnitude } from '../flowScaleMath.js';
-import { MERGER } from '../universe/localGroupOrbit.js';
+import { LOCAL_GROUP_TOTALS } from '../universe/darkHalos.js';
 import { TIDES } from '../universe/mergerTides.js';
 import { galaxySeed, galaxyNoisePixels, needsGalaxyQuads, MORPH_VARYINGS, MORPH_GLSL } from "./galaxyMorphology.js";
 import { galaxyScreenBounds, galaxyVisibleColumnWeight, galaxyInteriorMeterBoost, RESOLVED_VARYINGS, RESOLVED_GLSL } from "./galaxyResolved.js";
@@ -559,6 +559,33 @@ export function andromedaCatalogMpc() {
     return state.lg?.m31Base || null;
 }
 
+// Same two samples as lightCone() in the vertex shader.
+function apparentScale(chi) {
+    const u = Math.min(LC_N - 1, chi / CHI_MAX_MPC * (LC_N - 1));
+    const j = Math.floor(u), f = u - j, lc = state.lcData;
+    return state.shared.uAObs.value * Math.exp(lc[j] * (1 - f) + lc[Math.min(j + 1, LC_N - 1)] * f);
+}
+
+// Read-only live view. Keep the catalog gid and sample the sprite's apparent
+// position in camera-relative world axes, including M31's retarded offset.
+export function localGroupDisplayMember(name) {
+    const mesh = state.lg?.mesh;
+    if (!mesh) return null;
+    const cat = state.catalog, chunk = mesh.userData.source;
+    const k = chunk.gid.findIndex(id => cat.names[cat.name[id]] === name);
+    if (k < 0) return null;
+    const i = k * 3;
+    return {
+        gid: chunk.gid[k], magnitude: chunk.phot[k * 4],
+        apparentMpc(out) {
+            const cr = mesh.material.uniforms.uCamRel.value;
+            const x = chunk.unit[i] - cr.x, y = chunk.unit[i + 1] - cr.y, z = chunk.unit[i + 2] - cr.z;
+            const scale = apparentScale(Math.hypot(x, y, z));
+            return out.set(x * scale + chunk.delta[i], y * scale + chunk.delta[i + 1], z * scale + chunk.delta[i + 2]);
+        },
+    };
+}
+
 function updateLocalGroup(m31NowMpc) {
     const lg = state.lg;
     if (!lg || !lg.m31Base || !m31NowMpc) return;
@@ -896,7 +923,7 @@ export function galaxyCatalog() { return state.catalog; }
 export function galaxyFlowSources(camera, scale, limit = 20, includeHalos = false, localGroup = null, origin = camera.position) {
     if (!state.ready) return [];
     const candidates = [];
-    const lc = state.lcData, a = state.shared.uAObs.value;
+    const a = state.shared.uAObs.value;
     let sampled = 0;
     // Rendering visibility must never select gravity sources: turning the
     // camera cannot switch off an off-screen attractor. Select around the
@@ -916,10 +943,7 @@ export function galaxyFlowSources(camera, scale, limit = 20, includeHalos = fals
         for (let i = 0; i < n; i += stride) {
             if (!mesh.userData.lg && sampled++ >= 4096) break;
             const rx = g.aUnit.getX(i) - cr.x, ry = g.aUnit.getY(i) - cr.y, rz = g.aUnit.getZ(i) - cr.z;
-            const chi = Math.hypot(rx, ry, rz);
-            const u = Math.min(LC_N - 1, chi / CHI_MAX_MPC * (LC_N - 1));
-            const j = Math.floor(u), f = u - j;
-            const factor = a * Math.exp(lc[j] * (1 - f) + lc[Math.min(j + 1, LC_N - 1)] * f);
+            const factor = apparentScale(Math.hypot(rx, ry, rz));
             const x = (rx * factor + g.aDelta.getX(i)) * MPC_SCENE;
             const y = (rz * factor + g.aDelta.getZ(i)) * MPC_SCENE;
             const z = -(ry * factor + g.aDelta.getY(i)) * MPC_SCENE;
@@ -927,16 +951,18 @@ export function galaxyFlowSources(camera, scale, limit = 20, includeHalos = fals
             if (!Number.isFinite(d) || Math.hypot(camera.position.x+x-origin.x,
                 camera.position.y+y-origin.y,camera.position.z+z-origin.z) > scale * 8) continue;
             const type = g.aT.getX(i);
-            // MW is supplied separately using its measured NFW halo.
+            // MW is supplied separately using its declared NFW halo.
             if (type > 99 && type < 199) continue;
             const mv = g.aPhot.getX(i);
-            const m31 = type >= 199 && includeHalos;
-            const core = (m31 ? TIDES.aM31Kpc * .001 : Math.max(.001, g.aPhot.getZ(i) * .003)) * MPC_SCENE;
-            const mass = m31 ? MERGER.massM31Msun : flowMassFromMagnitude(mv);
+            const gid = mesh.userData.source.gid?.[i];
+            const name = mesh.userData.lg ? state.catalog.names[state.catalog.name[gid]] : null;
+            // Each named total replaces its stellar estimate once, before grouping.
+            const known = name && Object.hasOwn(LOCAL_GROUP_TOTALS, name);
+            const core = (type >= 199 && includeHalos ? TIDES.aM31Kpc * .001 : Math.max(.001, g.aPhot.getZ(i) * .003)) * MPC_SCENE;
+            const mass = known && includeHalos ? LOCAL_GROUP_TOTALS[name] : flowMassFromMagnitude(mv);
             candidates.push({ x: camera.position.x + x, y: camera.position.y + y,
                 z: camera.position.z + z, mass, core, score: mass / Math.max(core * core, d * d),
-                id: String(mesh.userData.source.gid?.[i] ?? i),
-                label: type >= 199 ? 'Andromeda' : 'Catalog galaxies' });
+                id: String(gid ?? i), label: known ? name : 'Catalog galaxies' });
         }
     }
     const grouped = coarsenGalaxyWells(candidates, scale, origin);

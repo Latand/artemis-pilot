@@ -6,6 +6,7 @@ import { getGalaxyGravityInspection } from './gravityGalaxyInspection.js';
 import { gravityContext, strongestContributions, accelerationLabel, isPlacedHoleFocus, holeContributionVectors } from './gravityInspectorMath.js';
 import {projectGravityVector, screenAccelerationDirection} from './gravityVectorProjection.js';
 import './gravityInspector.css';
+import { initHaloInspector, updateHaloInspector } from './darkHaloInspector.js';
 
 let panel,summary,scope,leading,title,rows,net,note,modelDetail,pathButton,pathNote,hooks;
 let context='local',previous=[],identity='',lastRead=-Infinity,snapshot=null;
@@ -29,6 +30,7 @@ export function initGravityInspector(options={}) {
     pathButton=element('button','gravityPrediction','Show short coast path');pathButton.type='button';pathButton.setAttribute('aria-pressed','false');
     pathNote=element('p','gravityPathNote');
     panel.append(summary,title,rows,netRow,note,pathButton,pathNote,modelDetail);
+    initHaloInspector(panel, summary);
     const host=document.getElementById('explorePanel');
     (host.querySelector('.compactObjectHeader')||host.firstElementChild).after(panel);
     panel.addEventListener('toggle',()=>{
@@ -117,6 +119,7 @@ function drawVector() {
 }
 export function updateGravityInspector(force=false) {
     if(!panel)return;
+    updateHaloInspector();
     if(G.uiMode!=='observe'||G.cabin){vectorSvg.style.display='none';vectorSummary.hidden=true;return;}
     const nextContext=gravityContext(cam.dist/K,context,G.focus);
     const key=String(G.focus)+':'+nextContext;
