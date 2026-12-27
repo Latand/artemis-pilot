@@ -40,6 +40,8 @@ import { PERF, markPerf } from "../perf.js";
 import { galaxyMapTexture } from "./galaxyVolume.js";
 
 const MAG_MIN = 6, MAG_STEP = 0.25;
+// Keep the controller's 30% headroom even during an epoch hand-over.
+const FIELD_HEADROOM = 1.3;
 // A disk selection is rebuilt at least this often (its epoch weight bound,
 // wMax, covers this much time either side).
 const SELECTION_MAX_MYR = 5;
@@ -59,7 +61,7 @@ const state = {
     // budget controller memory at this camera position: the last completed
     // (limit, count), the faintest limit known to overflow the budget, and
     // where the camera was (galactocentric pc)
-    lastCount: null, overLimit: Infinity, countCam: null,
+    lastCount: null, overLimit: Infinity, countCam: null, countEpochs: [],
     handleBuild: null, fallbackBusy: false,
     stats: { builds: 0, ms: 0, cached: 0 },
 };
@@ -77,7 +79,8 @@ export function initResolvedField(parent, { seed = 1, mobile = false } = {}) {
     if (q.get("field") === "0") return;
     state.parent = parent;
     state.seed = seed >>> 0;
-    state.budget = Number(q.get("fieldbudget")) || (mobile ? 60000 : 350000);
+    const requested = Number(q.get("fieldbudget"));
+    state.budget = Number.isFinite(requested) && requested >= 1 ? Math.floor(requested) : (mobile ? 60000 : 350000);
     state.barMaterial = makeStarPointMaterial({ resolveLimit: false });
     state.enabled = true;
     try {
@@ -169,7 +172,8 @@ function placeMesh(mesh, tSec) {
 function epochUniforms(e) {
     let u = state.epochU.get(e);
     if (!u) {
-        u = { uTau: { value: 0 }, uEpW: { value: 0 }, uGenC: { value: new THREE.Vector4() }, uGenWv: { value: new THREE.Vector4(1, 0, 1, 0) } };
+        u = { uTau: { value: 0 }, uEpW: { value: 0 }, uGenC: { value: new THREE.Vector4() },
+            uGenWv: { value: new THREE.Vector4(1, 0, 1, 0) }, uGenShape: { value: new THREE.Vector4() } };
         state.epochU.set(e, u);
     }
     return u;
@@ -183,6 +187,7 @@ function updateEpochUniforms(e, tSec) {
     const phi = epochPhi(e), g0 = _gs.gens[0], g1 = _gs.gens[1];
     u.uGenC.value.set(wrapAngle(phi - g0.base), g0.tau, wrapAngle(phi - g1.base), g1.tau);
     u.uGenWv.value.set(g0.w, g1.w, g0.wGas, g1.wGas);
+    u.uGenShape.value.set(g0.twist, g0.bend4, g1.twist, g1.bend4);
 }
 // Disk epochs to hold meshes for: those carrying weight, and the next one
 // (either time direction) shortly before its hand-over starts.
@@ -259,15 +264,22 @@ function onResult(res) {
     state.stats.ms += res.ms;
     state.stats.cached = res.cached;
     if (PERF.enabled) markPerf("resolvedField.build", res.ms, { bin: res.bin, family: res.family, epoch: res.epoch, n: res.n });
-    if (res.gen !== state.gen) return;
+    if (res.gen !== state.gen || (res.family === FAMILY_DISK && !state.needed.includes(res.epoch))) return;
+    if (res.overflow) {
+        // A partial count already exceeds the budget. Keep the current
+        // field and retry a brighter cut. In very dense regions this can
+        // go below the initial guess's floor. The volume keeps the light.
+        state.overLimit = Math.min(state.overLimit, state.genMLim);
+        startGen(state.genMLim - 1);
+        return;
+    }
     const key = keyOf(res.family, res.bin, res.epoch);
     state.built.set(key, { camF: res.camF, tB: res.tB, active: res.active || null, sfr: res.sfr, keep: res.keep, gen: res.gen, drift: res.drift || 0 });
-    if (res.overflow) { startGen(Math.max(MAG_MIN, state.genMLim - 1)); return; }
     if (state.staging) {
         state.staging.set(key, res);
         // nothing drawn there yet (a new epoch, a bin that was empty): show
         // it now rather than leave a gap until the whole set is rebuilt
-        if (!state.meshes.has(key)) install(key, res);
+        if (!state.meshes.has(key) && totalCount() + res.n <= state.budget * FIELD_HEADROOM) install(key, res);
         if (neededKeys(_keys).every(k => state.staging.has(k))) swapStaged();
     } else {
         install(key, res);
@@ -287,8 +299,17 @@ function totalCount() {
     for (const v of state.counts.values()) n += v;
     return n;
 }
-// Keep the drawn count near the budget: lower m_lim in crowded fields, raise
-// it back (toward the catalogs' 11) where the field is sparse.
+// Only one request is in flight. Credit the bin it will replace. A staged
+// field has its own ceiling because it replaces the live field as a unit.
+function remainingStars(key) {
+    let slots = Math.floor(state.budget * FIELD_HEADROOM);
+    if (state.staging) {
+        for (const [k, res] of state.staging) if (k !== key) slots -= res.n;
+    } else {
+        slots -= totalCount() - (state.counts.get(key) || 0);
+    }
+    return Math.min(Math.floor(state.budget * 1.2), slots);
+}
 function allBuilt() {
     for (const key of neededKeys(_keys)) if (state.built.get(key)?.gen !== state.gen) return false;
     return true;
@@ -298,26 +319,27 @@ function allBuilt() {
 // onto the disk): once two limits have been counted here, their secant sets
 // the step, and the limit is never raised back to one that overflowed.
 const COUNT_MEMORY_PC = 300;
+function rememberView(cam) {
+    // A different set of material epochs can double the candidate count
+    // even at a stationary observer.
+    if (!state.countCam || state.needed[0] !== state.countEpochs[0] || state.needed[1] !== state.countEpochs[1] ||
+        Math.hypot(cam[0] - state.countCam[0], cam[1] - state.countCam[1], cam[2] - state.countCam[2]) > COUNT_MEMORY_PC) {
+        state.lastCount = null; state.overLimit = Infinity;
+        state.countCam = cam.slice();
+        state.countEpochs = state.needed;
+    }
+}
 function retuneLimit() {
     if (state.staging || !allBuilt()) return;
     const n = totalCount(), m = state.genMLim;
-    // forget counts made elsewhere
-    const cam = state.lastDebugCam;
-    if (!cam || !state.countCam || Math.hypot(cam[0] - state.countCam[0], cam[1] - state.countCam[1], cam[2] - state.countCam[2]) > COUNT_MEMORY_PC) {
-        state.lastCount = null; state.overLimit = Infinity;
-        state.countCam = cam ? cam.slice() : null;
-    }
     const prev = state.lastCount;
     let slope = 0.35;
     if (prev && Math.abs(prev.m - m) >= MAG_STEP - 1e-9 && prev.n > 0 && n > 0) {
         slope = Math.min(1.5, Math.max(0.2, Math.log10(n / prev.n) / (m - prev.m)));
     }
     state.lastCount = { m, n };
-    if (n > state.budget * 1.3) state.overLimit = Math.min(state.overLimit, m);
-    let target = m;
-    if (n > state.budget * 1.3) target = m - Math.max(MAG_STEP, Math.log10(n / state.budget) / slope);
-    else if (n < state.budget * 0.45 && m < RESOLVED_MAG_LIMIT) target = m + Math.max(MAG_STEP, Math.log10(state.budget * 0.8 / Math.max(n, 1)) / slope);
-    else return;
+    if (n >= state.budget * 0.45 || m >= RESOLVED_MAG_LIMIT) return;
+    let target = m + Math.max(MAG_STEP, Math.log10(state.budget * 0.8 / Math.max(n, 1)) / slope);
     target = Math.round(Math.min(RESOLVED_MAG_LIMIT, Math.max(MAG_MIN, target)) / MAG_STEP) * MAG_STEP;
     if (target > m) target = Math.min(target, state.overLimit - MAG_STEP);
     if (Math.abs(target - m) >= MAG_STEP - 1e-9) startGen(target);
@@ -327,10 +349,10 @@ function retuneLimit() {
 // every resolved star), and less where stars are denser (for a uniform
 // medium N(<m) ~ n 10^(0.6 m), so n x f costs 1.67 log10 f magnitudes).
 const _gs0 = {};
-function guessLimit(camG, sunG) {
+function guessLimit(camG, sunG, angles) {
     const dSun = Math.hypot(camG[0] - sunG[0], camG[1] - sunG[1], camG[2] - sunG[2]);
     const base = RESOLVED_MAG_LIMIT - 1.5 * Math.min(1.5, Math.max(0, Math.log10(Math.max(dSun, 1) / 100)));
-    mwSample(camG[0], camG[1], camG[2], patternAngles(0, {}), null, 0, _gs0, 1e9, 1e9, 1e9);
+    mwSample(camG[0], camG[1], camG[2], angles, null, 0, _gs0, 1e9, 1e9, 1e9);
     const f = (_gs0.young + _gs0.thin + _gs0.thick + _gs0.halo + _gs0.bar) / MW.jSun;
     const m = Math.min(RESOLVED_MAG_LIMIT, base - 1.67 * Math.log10(Math.max(f, 1)));
     return Math.max(MAG_MIN, Math.round(m / MAG_STEP) * MAG_STEP);
@@ -386,10 +408,12 @@ export function updateResolvedField({ camWorldKm, tSec, sfr = 1, keep = 1, activ
     if (state.inflight || state.fallbackBusy) return;
     worldKmToGalInto(camWorldKm[0], camWorldKm[1], camWorldKm[2], _g);
     state.lastDebugCam = [_g[0], _g[1], _g[2]];
+    rememberView(_g);
     const sunG = getSunGalAnchor();
     // Large moves shift the limit by the change in the estimate (keeping the
     // budget controller's learned offset); the controller refines it.
-    const guess = guessLimit(_g, sunG);
+    const angles = patternAngles(tSec, _ang);
+    const guess = guessLimit(_g, sunG, angles);
     if (state.guessAtGen === null) {
         state.guessAtGen = guess;
         if (guess !== state.genMLim) startGen(guess);
@@ -401,7 +425,7 @@ export function updateResolvedField({ camWorldKm, tSec, sfr = 1, keep = 1, activ
     // Pick the bin most in need of a rebuild.
     let best = null, bestScore = 0;
     const camR = Math.hypot(_g[0], _g[1]), shear = shearRadMyr(camR);
-    const barTheta = patternAngles(tSec, _ang).bar;
+    const barTheta = angles.bar;
     const frames = [{ family: FAMILY_BAR, e: null }, ...needed.map((e, i) => ({ family: FAMILY_DISK, e, first: i === 0 }))];
     for (const fr of frames) {
         const disk = fr.family === FAMILY_DISK;
@@ -440,7 +464,7 @@ export function updateResolvedField({ camWorldKm, tSec, sfr = 1, keep = 1, activ
         cam: disk ? [_g[0], _g[1], _g[2]] : best.camF, sun: sunF, ref: best.camF,
         active: best.active, activeR: active ? active.radiusPc : 0,
         sfr, keep, magLimit: state.genMLim, catalogMagLimit,
-        maxStars: state.budget * 1.2,
+        maxStars: remainingStars(keyOf(best.family, best.bin, best.e)),
     };
     if (disk) {
         params.epoch = best.e;

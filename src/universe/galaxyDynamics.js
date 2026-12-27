@@ -29,12 +29,13 @@
 //    +-P, so two generations overlap and their weights sum to one. A
 //    generation's map frame turns at the pattern speed Omega_p plus a
 //    fraction f of the local shear, A_k(R, t) = Omega_p t + theta_k +
-//    f (Omega(R) - Omega_p)(t - t_k): its arms open while it grows and wind
+//    B_k(R) + f (Omega(R) - Omega_p)(t - t_k): its arms open as it grows and wind
 //    up as it fades, but never wind for longer than its own life, so no
 //    epoch accumulates tightly wound strips. Generation 0 is the measured
 //    present-day spiral (Reid et al. 2019) and peaks at t = 0; generation
 //    k != 0 is re-attached to the bar at its peak (theta_k is the bar's
-//    advance over the arms by t_k, plus a seeded jitter): the arms of every
+//    advance over the arms by t_k, plus a seeded jitter). Each has its own
+//    pitch profile B_k(R), anchored at zero near the bar: the arms of every
 //    generation start near the bar ends while they are strongest, as
 //    Scutum-Centaurus and Perseus do today. Rotations about the centre
 //    preserve area, so every epoch has the same luminosity and the same
@@ -80,6 +81,10 @@ export const SPIRAL = Object.freeze({
     windFrac: 0.5,
     // Jitter of a generation's attachment to the bar at its peak (rad).
     jitterRad: 50 * Math.PI / 180,
+    // Modelled variation in pitch, between the bar and outer disk. Angles
+    // are offsets within one generation and never accumulate over time.
+    shapeInnerPc: 4000, shapeOuterPc: 14000,
+    twistMinRad: 0.5, twistMaxRad: 0.85, bendMaxRad: 0.225,
     // The gas (dust lanes, young stars, HII) shocks in the dominant
     // generation's arms: its hand-over is the stellar weight sharpened to
     // the middle +-gasHandover of the cross-fade (two half-weight sets of
@@ -136,11 +141,21 @@ export function generationTheta(k) {
     const tk = k * SPIRAL.periodMyr;
     return wrapAngle((OMEGA_B - OMEGA_P) * tk + (2 * dynHash01(k, 0x51) - 1) * SPIRAL.jitterRad);
 }
-// The two generations alive at sim time tSec (s): out.gens[i] = { k, w,
-// wGas, base (rad, wrapped), tau (Myr since the generation's peak) }; w
-// weighs the old stars, wGas the gas and young channels. The map
-// frame of generation g at radius R is turned by base + windRadMyr(R) * tau
-// from the galactocentric frame (sample the maps at Rot(-angle) p).
+// At a peak the shear vanishes. A rigid theta alone would bring back
+// exactly the same drawing every P Myr. Give each generation an independent
+// outer twist and a mid-disk bend, both constant throughout its life.
+// B_k(R) = x * twist + 4 x (1-x) * bend, x a smooth radial ramp. The
+// transform is a rotation on each ring, preserving its mass and the motion
+// of stars relative to the pattern. Store 4*bend for the CPU and GPU.
+function setShape(g, k) {
+    const u = 2 * dynHash01(k, 0x52) - 1;
+    g.twist = k === 0 ? 0 : (u < 0 ? -1 : 1) * SPIRAL.twistMinRad
+        + u * (SPIRAL.twistMaxRad - SPIRAL.twistMinRad);
+    g.bend4 = k === 0 ? 0 : 4 * SPIRAL.bendMaxRad * (2 * dynHash01(k, 0x53) - 1);
+    return g;
+}
+// The two generations alive at tSec. w weighs the old stars, wGas the gas
+// and young channels. tau is the time since the generation's peak (Myr).
 export function generationState(tSec, out = { gens: [{}, {}] }) {
     const tMyr = (Number.isFinite(tSec) ? tSec : 0) / MYR_S;
     const P = SPIRAL.periodMyr;
@@ -158,6 +173,7 @@ export function generationState(tSec, out = { gens: [{}, {}] }) {
         g.wGas = gasWeight(g.w);
         g.tau = tMyr - k * P;
         g.base = wrapAngle(pat + generationTheta(k));
+        setShape(g, k);
     }
     return out;
 }
@@ -165,8 +181,9 @@ export function gasWeight(w) {
     return smoothstep(0.5 - SPIRAL.gasHandover, 0.5 + SPIRAL.gasHandover, w);
 }
 const GEN_W_MIN = 1e-4;
-export function generationAngle(g, Rpc) {
-    return g.base + windRadMyr(Rpc) * g.tau;
+export function generationAngle(g, Rpc, wind = windRadMyr(Rpc)) {
+    const x = smoothstep(SPIRAL.shapeInnerPc, SPIRAL.shapeOuterPc, Rpc);
+    return g.base + wind * g.tau + x * (g.twist + (1 - x) * g.bend4);
 }
 
 // --- Material epochs --------------------------------------------------------
@@ -230,7 +247,7 @@ export function generationsBetween(t0Myr, t1Myr, out = []) {
     const P = SPIRAL.periodMyr;
     for (let k = Math.floor(t0Myr / P); k <= Math.floor(t1Myr / P) + 1; k++) {
         if ((k - 1) * P >= t1Myr || (k + 1) * P <= t0Myr) continue;
-        out.push({ k, theta: generationTheta(k), tk: k * P });
+        out.push(setShape({ k, theta: generationTheta(k), tk: k * P }, k));
     }
     return out;
 }
@@ -251,8 +268,13 @@ export function materialDetailLod(dtMyrPerFrame) {
 //   uEpA = (phi0, tau0, phi1, tau1), uEpW = (w0, w1), uEpN = epochs with weight
 //   uEpCell = (cellX0, cellY0, cellX1, cellY1), uEpNoise0 / uEpNoise1
 const V5 = vCirc(5), V25 = vCirc(25);
-// Functions only (no uniforms): circular rate, arms' winding rate, rotation.
+// Shared by the volume and the resolved young/old star shaders.
 export const DYNAMICS_FN_GLSL = /* glsl */`
+uniform vec4 uGenShape;  // twist0, bend4_0, twist1, bend4_1
+vec2 dynShape(float R) {
+    float x = smoothstep(${SPIRAL.shapeInnerPc.toFixed(1)}, ${SPIRAL.shapeOuterPc.toFixed(1)}, R);
+    return x * (uGenShape.xz + (1.0 - x) * uGenShape.yw);
+}
 // circular rate (rad/Myr) at radius R (pc): astroConstants.vCirc
 float dynOmega(float R) {
     float Rk = max(R, 1.0) / 1000.0;
@@ -278,6 +300,7 @@ export function dynamicsUniformValues(tSec, gs = generationState(tSec), es = epo
     out.uGenN = g1.w > 0 || g1.wGas > 0 ? 2 : 1;
     out.uEpN = e1.w > 0 && e1.e !== e0.e ? 2 : 1;
     out.uGenA = [g0.base, g0.tau, g1.base, g1.tau];
+    out.uGenShape = [g0.twist, g0.bend4, g1.twist, g1.bend4];
     out.uGenW = [g0.w, g1.w, g0.wGas, g1.wGas];
     out.uEpA = [e0.phi, e0.tau, e1.phi, e1.tau];
     out.uEpW = [e0.w, e1.w];

@@ -221,7 +221,7 @@ const state = {
 // epoch's centre (Myr; odd entries of uGenA and uEpA) enter as the largest
 // angle they turn the structure by (x 0.05 rad/Myr, Omega's maximum), so the
 // key tolerates the same sub-1e-10 rad drift a pattern angle did.
-const DYN_KEYS = ["uGenA", "uGenW", "uEpA", "uEpW", "uEpCell", "uEpNoise0", "uEpNoise1"];
+const DYN_KEYS = ["uGenA", "uGenW", "uGenShape", "uEpA", "uEpW", "uEpCell", "uEpNoise0", "uEpNoise1"];
 const TAU_KEY_RAD_PER_MYR = 0.05;
 // Epoch weights over which a fading epoch keeps its finest detail levels
 // (GALAXY_MODEL_GLSL uFineBand): the mobile band bounds a hand-over's cost.

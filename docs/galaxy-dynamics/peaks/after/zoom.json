@@ -1,0 +1,19 @@
+{
+  "sourceSha": "19374a8b7b47e2efb148ee5b23589d9b5a05df1a",
+  "size": [320, 200],
+  "mobile": true,
+  "exposure": 0.09,
+  "target": [6200, 3900, 0],
+  "frames": [
+    {"name": "z6000_m0500", "tMyr": -500, "zoom": "z6000", "settled": true, "settleMs": 60251, "mean": 133.08167708333335, "fieldMs": 192.5, "stars": 60854, "budget": 60000, "mLim": 10.75, "epochs": [-17, -16], "worker": true, "peaks": {"live": 63513, "staged": 73086, "cached": 320853}, "fieldBuilds": 519, "cumulativeWorkerMs": 29119.399999916553, "cached": 320853, "targetBytes": 426667},
+    {"name": "z600_m0500", "tMyr": -500, "zoom": "z600", "settled": true, "settleMs": 21164, "mean": 109.808625, "fieldMs": 132.60000002384186, "stars": 51743, "budget": 60000, "mLim": 7.75, "epochs": [-17, -16], "worker": true, "peaks": {"live": 75949, "staged": 65372, "cached": 2420829}, "fieldBuilds": 840, "cumulativeWorkerMs": 41513.5999994874, "cached": 2420829, "targetBytes": 426667},
+    {"name": "inside_m0500", "tMyr": -500, "zoom": "inside", "settled": true, "settleMs": 64893, "mean": 195.62813020833335, "fieldMs": 83.10000002384186, "stars": 37205, "budget": 60000, "mLim": 5.75, "epochs": [-17, -16], "worker": true, "peaks": {"live": 77945, "staged": 75711, "cached": 2899003}, "fieldBuilds": 1175, "cumulativeWorkerMs": 89039.59999936819, "cached": 2562630, "targetBytes": 426667},
+    {"name": "z6000_p0125", "tMyr": 125, "zoom": "z6000", "settled": true, "settleMs": 19857, "mean": 128.02757291666666, "fieldMs": 71.80000001192093, "stars": 56121, "budget": 60000, "mLim": 10.75, "epochs": [4], "worker": true, "peaks": {"live": 64227, "staged": 63714, "cached": 2792696}, "fieldBuilds": 1486, "cumulativeWorkerMs": 101627.8999992609, "cached": 2792696, "targetBytes": 426667},
+    {"name": "z600_p0125", "tMyr": 125, "zoom": "z600", "settled": true, "settleMs": 26444, "mean": 123.89770833333333, "fieldMs": 134.80000001192093, "stars": 56360, "budget": 60000, "mLim": 7.75, "epochs": [4], "worker": true, "peaks": {"live": 76293, "staged": 69679, "cached": 2877242}, "fieldBuilds": 1730, "cumulativeWorkerMs": 115662.99999922514, "cached": 2877242, "targetBytes": 426667},
+    {"name": "inside_p0125", "tMyr": 125, "zoom": "inside", "settled": true, "settleMs": 33886, "mean": 82.98410416666667, "fieldMs": 156, "stars": 46229, "budget": 60000, "mLim": 5.75, "epochs": [4], "worker": true, "peaks": {"live": 70986, "staged": 74913, "cached": 2899820}, "fieldBuilds": 1936, "cumulativeWorkerMs": 136774.1999991536, "cached": 2395974, "targetBytes": 426667},
+    {"name": "z6000_p1000", "tMyr": 1000, "zoom": "z6000", "settled": true, "settleMs": 37726, "mean": 131.76919791666666, "fieldMs": 74.09999996423721, "stars": 48300, "budget": 60000, "mLim": 10.75, "epochs": [33, 34], "worker": true, "peaks": {"live": 76400, "staged": 77980, "cached": 2684728}, "fieldBuilds": 2454, "cumulativeWorkerMs": 160171.199999094, "cached": 2684728, "targetBytes": 426667},
+    {"name": "z600_p1000", "tMyr": 1000, "zoom": "z600", "settled": true, "settleMs": 29605, "mean": 130.603015625, "fieldMs": 249.80000001192093, "stars": 57625, "budget": 60000, "mLim": 7.75, "epochs": [33, 34], "worker": true, "peaks": {"live": 76601, "staged": 75850, "cached": 2888484}, "fieldBuilds": 2781, "cumulativeWorkerMs": 176957.9999987483, "cached": 2666310, "targetBytes": 426667}
+  ],
+  "errors": [],
+  "gpu": {"renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)", "browser": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/153.0.8010.12 Safari/537.36"}
+}
