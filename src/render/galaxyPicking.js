@@ -49,11 +49,26 @@ export function galaxyHit(chunks, shared, lc, chiMax, projection, x, y, width, h
             const radius = Math.max(6, Math.min(32, 2.5 * h * px / Math.sqrt(d2)));
             const error = (sx * sx + sy * sy) / (radius * radius);
             if (error > 1 || error >= score) continue;
-            const type = c.t[k], mw = type > 99 && type < 199;
-            const light = type > 99 ? shared.uMwLum.value
-                : evolutionAt(type, cosmicTimeAtLnA(shared.uLnAObs.value + dlnA), evo).L;
+            const type = c.t[k];
+            let light;
+            if (type >= 99) {
+                // Match the merger shader. Resolved debris has already left
+                // the smooth disk. Unresolved young stars brighten it again.
+                const mw = type < 199;
+                const keep = mw ? shared.uMwKeep.value : 1;
+                if (keep <= .001) continue;
+                const retained = (mw ? shared.uMwDiskKeep : shared.uM31DiskKeep).value;
+                const gas = shared.uPairGas.value;
+                const mix = shared.uDebrisMix.value;
+                const disk = 1 - (1 - retained) * mix + (mw ? gas.x : gas.y) * (1 - mix);
+                const bulge = c.phot[k * 4 + 3];
+                light = shared.uMwLum.value * keep * (bulge + (1 - bulge) * disk);
+            } else {
+                light = evolutionAt(type, cosmicTimeAtLnA(shared.uLnAObs.value + dlnA), evo).L;
+            }
+            if (light <= 1e-12) continue;
             const luminosity = 10 ** (-.4 * (c.phot[k * 4] - 4.83)) * light;
-            const peak = gain * luminosity / d2 * (ratio * doppler) ** 4 * (mw ? shared.uMwKeep.value : 1);
+            const peak = gain * luminosity / d2 * (ratio * doppler) ** 4;
             if (peak < shared.uCull.value) continue;
             best = c.gid[k]; score = error;
         }

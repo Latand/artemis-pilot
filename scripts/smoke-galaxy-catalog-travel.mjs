@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { handleBuild } from '../src/workers/galaxyPopulationWorker.js';
+import { galaxyHit } from '../src/render/galaxyPicking.js';
 import { PC_KM } from '../src/universe/coords.js';
 import { cosmicTimeGyr, scaleFactorAt, GYR_S } from '../src/universe/cosmicExpansion.js';
 import { evolutionAt, evolutionTable, mergerLuminosity } from '../src/universe/galaxyEvolution.js';
@@ -47,6 +48,28 @@ assert.equal(R.galaxyById('g' + lg.gid[m31]), null, 'M31 has exactly one identit
 assert.equal(R.galaxyById('g0'), null, 'MW has exactly one identity');
 assert.equal(R.galaxyIdForRow(lg.gid[m31]), 'm31');
 assert.equal(R.galaxyIdForRow(catalog.mwIndex), 'mw');
+// Place the M31 row at a one-Mpc sightline and normalize its point peak
+// to one. Picking must follow light transferred to and from tidal debris.
+{
+    const row = { count: 1, gid: [lg.gid[m31]], t: [204], phot: [4.83, 0, .01, .25],
+        unit: [0, 0, 0], delta: [0, 0, -1] };
+    const mesh = { visible: true, userData: { source: row },
+        material: { uniforms: { uCamRel: { value: { x: 0, y: 0, z: 0 } } } } };
+    const shared = { uWorldToView: { value: { elements: [1,0,0, 0,1,0, 0,0,1] } },
+        uBeta: { value: 0 }, uBoostDirView: { value: null }, uAObs: { value: 1 },
+        uPxScale: { value: 10 }, uGainExposure: { value: 4 * Math.PI * 1e10 * 3.5343 },
+        uMwLum: { value: 1 }, uM31DiskKeep: { value: 1 }, uPairGas: { value: { x: 0, y: 0 } },
+        uDebrisMix: { value: 1 }, uCull: { value: .75 } };
+    const pick = () => galaxyHit([mesh], shared, [0,0], 1, { elements: [1,0,0,0,0,1,0,0,0,0] }, 50,50,100,100);
+    assert.equal(pick(), 'm31');
+    shared.uM31DiskKeep.value = .05;
+    assert.equal(pick(), null, 'Resolved debris must not leave a bright selectable disk');
+    shared.uDebrisMix.value = 0;
+    shared.uCull.value = 1.2;
+    assert.equal(pick(), null);
+    shared.uPairGas.value.y = 1;
+    assert.equal(pick(), 'm31', 'Unresolved young light contributes to selection');
+}
 assert.deepEqual(names(R.searchGalaxies('M33')), ['Triangulum']);
 assert.deepEqual(names(R.searchGalaxies('large magellanic')), ['LMC']);
 assert.equal(R.searchGalaxies('NGC253')[0].name, 'NGC 253');
