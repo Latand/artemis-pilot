@@ -21,7 +21,7 @@ export function requiredCatalogGalaxies(record) {
     for (const event of record.universeJournal?.events || []) collect(event.starId);
     return [...ids];
 }
-export async function resolveCatalogGalaxies(record) {
+export async function resolveCatalogGalaxies(record, timeoutMs = 10000) {
     const ids = requiredCatalogGalaxies(record);
-    return !ids.length || (await galaxyCatalogReady() && ids.every(id => galaxyById(id)));
+    return !ids.length || (await galaxyCatalogReady(timeoutMs) && ids.every(id => galaxyById(id)));
 }

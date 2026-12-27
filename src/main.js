@@ -88,6 +88,7 @@ import {
     setText as setHudText, systemSummary,
 } from "./hud.js";
 import { initInput, setFocus, blackHoleFocusIndex, starFocusIndex } from "./input.js";
+import { cancelPendingLoad } from "./saves.js";
 import { initNavigator, openNavigator } from "./navigator.js";
 import { initLog, noteBody, noteNotable, noteStar, updateRecords as updateDiscoveryRecords } from "./discoveryLog.js";
 import * as cinematic from "./cinematic.js";
@@ -270,6 +271,7 @@ function die(reason, swallowed) {
     showBanner("VEHICLE LOST", reason + " · MET " + fmtMET(G.t) + " · max Earth distance " + fmtKm(G.maxRE) + " · Δv used " + Math.round(G.dvUsed) + " m/s", "R TO REBUILD SHIP");
 }
 function restart() {
+    cancelPendingLoad();
     exitScenarioPlayback();
     cancelTimeJump("restart");
     resetEphem();
@@ -357,9 +359,9 @@ async function applyStartupCameraState() {
     let persistCamera = query.get("safestart") !== "1";
     try {
         const saved = persistCamera ? JSON.parse(localStorage.getItem("ap_cam") || "null") : null;
-        if (saved && !(await resolveCatalogGalaxies(saved))) {
-            // A missing catalog is recoverable on reload. Keep the last
-            // usable camera instead of saving the fallback over it on exit.
+        if (saved && !(await resolveCatalogGalaxies(saved, 4000))) {
+            // Keep the last successful camera for the next launch if the
+            // catalog is slow or unavailable during this one.
             persistCamera = false;
             console.warn("Saved galaxy unavailable. Keeping the previous camera for the next launch.");
         } else if (saved && isFinite(saved.dist)) {
@@ -398,7 +400,7 @@ async function applyStartupCameraState() {
     if (q.get("warp")) setWarp(+q.get("warp"), "startup");
     if (q.get("focus")) {
         const f = q.get("focus");
-        if (await resolveCatalogGalaxies({ focus: f })) G.focus = /^\d+$/.test(f) ? +f : f;
+        if (await resolveCatalogGalaxies({ focus: f }, 4000)) G.focus = /^\d+$/.test(f) ? +f : f;
     }
     if (q.get("dist")) cam.dist = +q.get("dist");
     if (q.get("yaw")) cam.yaw = +q.get("yaw");

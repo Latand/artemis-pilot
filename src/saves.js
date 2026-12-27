@@ -34,6 +34,11 @@ import { getEpochMs, setEpochMs } from "./epoch.js";
 import { cancelTimeJump, jumpActive, jumpSaveWarp } from "./timeCtl.js";
 
 const SLOT = "artemis.quicksave.v1";
+// Only the latest command may replace the world. Preflight can yield to
+// another load, a save of the current world or a new flight.
+let loadRevision = 0;
+export function cancelPendingLoad() { loadRevision++; }
+
 const DEFAULT_SEED = 0x9e3779b9;
 const G_FIELDS = [
     "t", "x", "y", "z", "vx", "vy", "vz", "heading", "pitch", "throttle", "warp", "paused",
@@ -70,6 +75,7 @@ function applyEpochMs(ms) {
 }
 
 export function saveState() {
+    cancelPendingLoad();
     const ephSt = snapshotEphem();
     const focusMatch = typeof G.focus === "string" && G.focus.match(/^star:(\d+)$/);
     const focusStar = focusMatch ? STARS[Number(focusMatch[1])] : null;
@@ -135,6 +141,7 @@ export function saveState() {
 }
 
 export async function loadState() {
+    const request = ++loadRevision;
     let data = null;
     try { data = JSON.parse(localStorage.getItem(SLOT)); } catch (e) { /* corrupt slot falls through */ }
     if (!data || (data.v < 1 || data.v > 11)) { toast("No saved state · K to save one"); return false; }
@@ -145,7 +152,9 @@ export async function loadState() {
     }
     // Catalog readiness is a preflight: no frame may see a loaded ship with
     // the previous world while this network/index operation is pending.
-    if (!await resolveCatalogGalaxies(data)) {
+    const available = await resolveCatalogGalaxies(data);
+    if (request !== loadRevision) return false;
+    if (!available) {
         toast("Galaxy catalog unavailable · current session preserved");
         return false;
     }
@@ -153,10 +162,12 @@ export async function loadState() {
     if (hygCatalogFocusId(data.exploredSystem?.hostFocus) || hygCatalogFocusId(parseSystemFocus(data.g?.focus)?.hostFocus)) {
         try { await ensureHygCatalogLoaded(); }
         catch { exploredCatalogUnavailable = true; }
+        if (request !== loadRevision) return false;
     }
     // Finish the last potentially asynchronous import before changing the
     // seed, clock, edits or observer. A frame cannot see a mixed checkpoint.
     const promoted = data.v >= 5 && data.hygStars?.length ? await import("./catalogSearch.js") : null;
+    if (request !== loadRevision) return false;
     // Relinquish excursion ownership while its return world is still intact.
     // The exit listener restores that snapshot; it must run before any saved
     // seed, intervention, host or camera state is installed.
