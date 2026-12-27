@@ -127,7 +127,9 @@ console.log("\nC. identity, continuity, completeness, galactocentric cache");
     const ids2 = neighbours(GYR).slice(0, 60).map(x => x.s.id).join("|");
     ok(ids === ids2 && ids.length > 0, "the 1 Gyr neighbourhood regenerates with the same ids");
     const first = neighbours(GYR)[0].s;
-    const rec = galaxy.localStarById(first.id);
+    // Orbital motion can now put the companion closest. Its physical
+    // generator record is nested under the primary, unlike its runtime ID.
+    const rec = first.companionOf ? galaxy.localStarById(first.companionOf)?.companion : galaxy.localStarById(first.id);
     const again = active.proceduralStarById(first.id, GYR);
     ok(rec && again && again.x === first.x && again.y === first.y && again.z === first.z,
         "a neighbour's id resolves to the same star at the same place", first.id);

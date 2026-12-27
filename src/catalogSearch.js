@@ -1,5 +1,5 @@
 import { normalizeHygCatalog, isPhotometricCatalogRow } from "./universe/hygNormalization.js";
-import { canonicalDestinationName } from "./universe/catalogIdentity.js";
+import { canonicalDestinationName, catalogComponentName } from "./universe/catalogIdentity.js";
 import { catalogMotionFor, updateCatalogStar } from "./universe/catalogMotion.js";
 import { addRuntimeStar, CATALOG_PROMOTION_MAX, INITIAL_STAR_COUNT, LY_KM, R_SUN, STARS } from "./constants.js";
 import {
@@ -255,6 +255,8 @@ function storedStar(raw) {
 }
 
 export function findExistingCatalogStar(index, row, star) {
+    const component = catalogComponentName(row?.[2] || star.hip);
+    if (component) return STARS.findIndex(s => s.name === component);
     return STARS.findIndex(s => s.hygIndex === index ||
         (row?.[2] && s.hip === row[2]) ||
         (row?.[3] && s.hd === row[3]) ||

@@ -1,8 +1,8 @@
 # One moving state for catalog stars
 
-Partial implementation of [#45](https://github.com/Latand/artemis-pilot/issues/45).
-This is a foundation for [#46](https://github.com/Latand/artemis-pilot/issues/46),
-not a completion of mutual stellar interactions or intergalactic traversal.
+[Issue #45](https://github.com/Latand/artemis-pilot/issues/45) covers both
+the shared clock and [mutual gravity among resolved stars](stellar-gravity.md).
+[Galaxy travel](continuous-galaxy-travel.md) describes the separate foreign population.
 
 ## Cause
 
@@ -24,12 +24,12 @@ orbit, not a measured proper-motion prediction for a named real star.
 
 `syncGalacticFrame` publishes positions into the same destination objects used
 by source selection, labels, photospheres, picking and explored systems. Stable
-star and child IDs do not change. Declared unresolved companions co-move with
-their primary; their internal binary orbits remain unresolved. Sgr A* retains
-its existing nucleus-relative trajectory. Catalog positions use the existing
-~19.6-year active-layer evaluation bucket. Every frame at million-year/s warp
-lands in a new bucket. Reverse and direct seek evaluate the same epoch function;
-there is no accumulated integration history.
+star and child IDs do not change. The two resolved catalog binaries and
+generated Milky Way pairs use exact-time Kepler orbits about their moving
+centres of mass. Sgr A* retains its nucleus-relative trajectory. Galactic
+guides and weak mutual deflections use the existing ~19.6-year evaluation
+bucket. Every frame at million-year/s warp lands in a new bucket. Reverse
+and direct seek share the same fixed-epoch solution.
 
 The full HYG and both AT-HYG point layers evaluate the same algebra in a shared
 GPU kernel, with four extra floats per point (16 bytes), rather than scanning
@@ -57,22 +57,22 @@ records without epoch coordinates retain their prior epoch interpretation.
 
 ## What gravity means here
 
-The Galaxy provides a prescribed smooth mean field: circular guiding motion
-plus radial/vertical epicycles. Catalog stars do not kick one another or
-back-react on this field. Adding a player black hole does not perturb their
-prescribed Galactic orbits. This change must not be described as N-body gravity.
+The Galaxy provides circular guiding motion and radial/vertical epicycles.
+The built-in stellar destinations exchange equal and opposite impulses on
+top of those paths. The GPU-only background and runtime promotions retain the
+smooth model. The large-scale potential and player-placed black holes do not
+receive or supply impulses through this stellar solver.
 
 The local active layer retains a 640-object total budget and normally fills a
 64-source gravity shortlist by influence, with priority for focus, compact
 objects and contact-proximate sources (priority sources can exceed the shortlist
 target, bounded by the active-object budget). Its Newtonian stellar force is
 applied to local ship/body/hole field evaluations outside the existing 0.02 ly
-Solar-System exclusion gate. The stars themselves are prescribed sources. A
+Solar-System exclusion gate. A
 ship already bound to a catalog/procedural host is transported with its host
-between catalog buckets; local orbital velocities retain the existing
+as its position advances. Local orbital velocities retain the existing
 host-following convention. Internal system orbits remain the existing
-analytic model. Separate Solar-System/placed-hole/gas dynamics already include
-some genuine mutual local interactions; this PR does not expand that scope.
+analytic model. Solar-System, placed-hole and gas dynamics remain separate.
 
 A collisionless smooth-field approximation is reasonable for most galaxy-disk
 motion, but not close stellar encounters, dense nuclei, binaries, or user-induced
@@ -88,7 +88,7 @@ a visual galaxy instance alone is not yet a navigable stellar system.
 ## Verification
 
 - `node scripts/smoke-catalog-motion.mjs`: ±Myr/Gyr determinism, named/source/
-  point/planet coherence, fixed luminosity, stable IDs, companion transport,
+  point/planet coherence, fixed luminosity, stable IDs, barycentre conservation,
   promoted/active HYG parity and future-save epoch preservation. A 1,000-epoch
   CPU benchmark enforces <2 ms per bounded curated-table update.
 - `node scripts/verify-catalog-motion.mjs`: production application captures at
@@ -101,9 +101,10 @@ a visual galaxy instance alone is not yet a navigable stellar system.
 - Existing explored-system, galaxy-dynamics, tier-1 runtime/queryable/estimated,
   determinism, exoplanet, core tests and build remain relevant.
 
-Local Chromium execution is blocked by the executor's socket restriction;
-full-app pixels and shader verification run in the authorized GitHub Actions
-workflow. A successful local build is not visual verification.
+- `node scripts/smoke-stellar-gravity.mjs` and
+  `node scripts/verify-stellar-gravity.mjs` cover force balance, both binary
+  paths and stationary-camera framebuffer checks. See the
+  [model and evidence](stellar-gravity.md).
 
 ## Measured far-field precision and memory
 
