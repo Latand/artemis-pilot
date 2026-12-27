@@ -9,6 +9,7 @@ export class LinearTidalPass {
     constructor(pixelBudget = 1048576) {
         this.pixelBudget = pixelBudget;
         this.target = null;
+        this.broadTarget = null;
         this.renders = 0;
         this.size = new THREE.Vector2();
         this.viewport = new THREE.Vector4();
@@ -17,16 +18,17 @@ export class LinearTidalPass {
         this.targetViewport = new THREE.Vector4();
         this.targetScissor = new THREE.Vector4();
         this.material = new THREE.ShaderMaterial({
-            uniforms: { uLight: { value: null }, uStretch: { value: 1 } },
+            uniforms: { uLight: { value: null }, uBroadLight: { value: null }, uBroadMix: { value: 0 }, uUnpack: { value: 1 }, uStretch: { value: 1 } },
             vertexShader: `varying vec2 uvLight; void main() {
                 uvLight = position.xy * .5 + .5;
                 gl_Position = vec4(position.xy, 0., 1.);
             }`,
-            fragmentShader: `uniform sampler2D uLight; uniform float uStretch;
+            fragmentShader: `uniform sampler2D uLight, uBroadLight; uniform float uStretch, uBroadMix, uUnpack;
                 varying vec2 uvLight;
                 ${EXT_STRETCH_GLSL}
                 void main() {
-                    vec3 c = texture2D(uLight, uvLight).rgb;
+                    vec3 c = texture2D(uLight, uvLight).rgb + uBroadMix * texture2D(uBroadLight, uvLight).rgb;
+                    c *= uUnpack;
                     float y = dot(c, vec3(.2126, .7152, .0722));
                     if (y > 0.) c *= extStretch(y, uStretch) / y;
                     gl_FragColor = vec4(c, 1.);
@@ -45,7 +47,7 @@ export class LinearTidalPass {
         this.scene.add(mesh);
         this.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     }
-    render(renderer, source, camera, stretch, pointDpr = null) {
+    render(renderer, source, camera, stretch, pointDpr = null, broadSource = null, pack = 1) {
         const target = renderer.getRenderTarget();
         const dpr = pointDpr?.value;
         const face = renderer.getActiveCubeFace(), level = renderer.getActiveMipmapLevel();
@@ -70,8 +72,16 @@ export class LinearTidalPass {
         };
         const scale = Math.min(1, Math.sqrt(this.pixelBudget / Math.max(1, this.size.x * this.size.y)));
         const w = Math.max(1, Math.floor(this.size.x * scale)), h = Math.max(1, Math.floor(this.size.y * scale));
+        // Switching capabilities after context recovery must invalidate
+        // both targets together. RGBA8 rescales before applying the stretch.
+        const type = pack > 1 ? THREE.UnsignedByteType : THREE.HalfFloatType;
+        this.material.uniforms.uUnpack.value = 1 / pack;
+        if (this.target && this.target.texture.type !== type) {
+            this.target.dispose(); this.target = null;
+            this.broadTarget?.dispose(); this.broadTarget = null;
+        }
         if (!this.target) this.target = new THREE.WebGLRenderTarget(w, h, {
-            type: THREE.HalfFloatType, depthBuffer: false, stencilBuffer: false,
+            type, depthBuffer: false, stencilBuffer: false,
             minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
         });
         else if (this.target.width !== w || this.target.height !== h) this.target.setSize(w, h);
@@ -85,7 +95,23 @@ export class LinearTidalPass {
             if (pointDpr) pointDpr.value = dpr * h / this.size.y;
             renderer.render(source, camera);
             if (pointDpr) pointDpr.value = dpr;
+            if (broadSource) {
+                // At most 4096 half-float pixels (32 KiB). Fine and broad
+                // draws split each kernel's linear energy, including overlap.
+                const scale = Math.min(1, Math.sqrt(4096 / (w * h)));
+                const bw = Math.max(1, Math.floor(w * scale)), bh = Math.max(1, Math.floor(h * scale));
+                if (!this.broadTarget) this.broadTarget = new THREE.WebGLRenderTarget(bw, bh, {
+                    type, depthBuffer: false, stencilBuffer: false,
+                    minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+                });
+                else this.broadTarget.setSize(bw, bh);
+                renderer.setRenderTarget(this.broadTarget);
+                renderer.clear(true, false, false);
+                renderer.render(broadSource, camera);
+            }
             restoreTarget();
+            this.material.uniforms.uBroadLight.value = broadSource ? this.broadTarget.texture : this.target.texture;
+            this.material.uniforms.uBroadMix.value = Number(!!broadSource);
             this.material.uniforms.uLight.value = this.target.texture;
             this.material.uniforms.uStretch.value = stretch;
             renderer.render(this.scene, this.camera);
@@ -99,11 +125,13 @@ export class LinearTidalPass {
         }
     }
     stats() {
-        return { renders: this.renders, size: this.target ? [this.target.width, this.target.height] : null,
-            bytes: this.target ? this.target.width * this.target.height * 8 : 0 };
+        const broad = this.broadTarget;
+        const bytesPerPixel = this.target?.texture.type === THREE.UnsignedByteType ? 4 : 8;
+        return { renders: this.renders, bytesPerPixel, broadSize: broad ? [broad.width, broad.height] : null, size: this.target ? [this.target.width, this.target.height] : null,
+            bytes: this.target ? (this.target.width * this.target.height + (broad ? broad.width * broad.height : 0)) * bytesPerPixel : 0 };
     }
     dispose() {
-        this.target?.dispose(); this.material.dispose(); this.scene.children[0].geometry.dispose();
+        this.target?.dispose(); this.broadTarget?.dispose(); this.broadTarget = null; this.material.dispose(); this.scene.children[0].geometry.dispose();
         this.target = null;
     }
 }
