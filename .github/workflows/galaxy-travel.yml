@@ -5,6 +5,7 @@ on:
       - 'src/**'
       - 'index.html'
       - 'scripts/*galaxy-travel*'
+      - 'scripts/smoke-galaxy-catalog-travel.mjs'
       - '.github/workflows/galaxy-travel.yml'
 permissions:
   contents: read
@@ -36,6 +37,37 @@ jobs:
         with:
           name: continuous-galaxy-travel
           path: evidence/galaxy-travel/
+          retention-days: 14
+  catalog-route:
+    name: Catalog flight and cold load (${{ matrix.route }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        route: [catalog, distant, mobile]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --ignore-scripts
+      - run: npx playwright install --with-deps chromium
+      - name: Fly to a catalog star, edit its motion and reload its planet
+        env:
+          ROUTE: ${{ matrix.route }}
+        run: |
+          mkdir -p evidence/catalog-flight
+          git rev-parse HEAD > evidence/catalog-flight/head-sha.txt
+          node scripts/verify-galaxy-travel.mjs evidence/catalog-flight "--$ROUTE"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: catalog-flight-${{ matrix.route }}
+          path: evidence/catalog-flight/
           retention-days: 14
   paired-renderer-diagnostic:
     name: Matched camera timing (diagnostic)
