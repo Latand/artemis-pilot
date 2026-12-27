@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { handleBuild } from '../src/workers/galaxyPopulationWorker.js';
+import { galaxyHit } from '../src/render/galaxyPicking.js';
 import { PC_KM } from '../src/universe/coords.js';
 import { cosmicTimeGyr, scaleFactorAt, GYR_S } from '../src/universe/cosmicExpansion.js';
 import { evolutionAt, evolutionTable, mergerLuminosity } from '../src/universe/galaxyEvolution.js';
@@ -50,6 +51,26 @@ assert.equal(R.galaxyById('g' + lg.gid[m31]), null, 'M31 has exactly one identit
 assert.equal(R.galaxyById('g0'), null, 'MW has exactly one identity');
 assert.equal(R.galaxyIdForRow(lg.gid[m31]), 'm31');
 assert.equal(R.galaxyIdForRow(catalog.mwIndex), 'mw');
+// Two face-on disks at one Mpc. Both have point-source peak 1, but the
+// three-pixel disk spreads its light below the shader's .5 cutoff.
+{
+    const row = { count: 2, gid: [lg.gid[m31], catalog.mwIndex], t: [204,104],
+        phot: [4.83,0,3,.1, 4.83,0,.01,.25], shape: [0,0,1,.1, 0,0,1,.1],
+        unit: [0,0,0, 0,0,0], delta: [0,0,-1, .002,0,-1] };
+    const mesh = { visible: true, userData: { source: row },
+        material: { uniforms: { uCamRel: { value: { x: 0, y: 0, z: 0 } } } } };
+    const shared = { uWorldToView: { value: { elements: [1,0,0, 0,1,0, 0,0,1] } },
+        uBeta: { value: 0 }, uBoostDirView: { value: null }, uAObs: { value: 1 },
+        uPxScale: { value: 1000 }, uGainExposure: { value: 4 * Math.PI * 1e6 * 3.5343 },
+        uMwLum: { value: 1 }, uMwKeep: { value: 1 }, uMwDiskKeep: { value: 1 },
+        uM31DiskKeep: { value: 1 }, uCull: { value: .5 } };
+    const pick = () => galaxyHit([mesh], shared, [0,0], 1, { elements: [1,0,0,0,0,1,0,0,0,0] }, 500,500,1000,1000);
+    assert.equal(pick(), 'mw', 'The culled disk cannot steal a click from the visible neighbor');
+    shared.uMwKeep.value = 0;
+    assert.equal(pick(), null, 'Neither disk is visible');
+    row.phot[2] = .01;
+    assert.equal(pick(), 'm31', 'The brighter compact disk is selectable');
+}
 assert.deepEqual(names(R.searchGalaxies('M33')), ['Triangulum']);
 assert.deepEqual(names(R.searchGalaxies('large magellanic')), ['LMC']);
 assert.equal(R.searchGalaxies('NGC253')[0].name, 'NGC 253');
