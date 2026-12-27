@@ -1,4 +1,8 @@
 import { gasStateAt } from "./universe/gasFormation.js";
+import { galaxyCatalogReady, galaxyCatalogRevision, searchGalaxies } from "./universe/galaxyRegistry.js";
+import { foreignCameraStars } from "./render/foreignStarField.js";
+import { activeStarFocusValue } from "./universe/activeStars.js";
+import { generateSystem } from "./universe/planetarySystem.js";
 // "Go to" navigator: a single searchable list of every focusable destination —
 // ship, Earth + Moon, Sun, the planets with their moons nested under them, any
 // active black holes, and the nearby named stars. Picking a row flies the
@@ -45,11 +49,35 @@ function rebuild() {
     const has = name => !f || name.toUpperCase().includes(f);
     listEl.textContent = "";
     const add = (...a) => listEl.appendChild(makeRow(...a));
+    const heading = text => {
+        const h = document.createElement("div");
+        h.className = "navSecHdr"; h.textContent = text; listEl.appendChild(h);
+    };
+
+    if (G.uiMode === "observe") {
+        // Sparse dwarfs may have no bright point in the current field of
+        // view. The closest systems are reachable without rotating to hunt.
+        const nearby = foreignCameraStars().filter(s => has(s.name)).slice(0, 6);
+        if (nearby.length) heading("NEAR THE CAMERA");
+        for (const s of nearby) {
+            const count = generateSystem(s).planets.length;
+            add(s.name, count === 1 ? "1 planet" : count + " planets", activeStarFocusValue(s), 0, hex(s.color));
+        }
+    }
 
     if (G.uiMode === "pilot" && has("SHIP")) add("SHIP", "your vehicle", "ship", 0, "#ffd9d1");
     if (has("EARTH")) add("EARTH", "home planet", "earth", 0, "#9fe8ff");
     if (has("MOON")) add("MOON", "Earth's moon", "moon", 1, "#cdd6df");
     if (has("SUN")) add("SUN", "home star", "sun", 0, "#ffe3a8");
+
+    if (G.uiMode === "observe") {
+        const galaxies = searchGalaxies(f);
+        if (galaxies.length) heading("GALAXIES · NAME OR G NUMBER");
+        for (const g of galaxies) {
+            const label = g.gid === undefined ? "approach" : "approach · G" + g.gid;
+            add(g.name, label, "galaxy:" + g.id, 0, "#e7c59d");
+        }
+    }
 
     for (let i = 0; i < PL.length; i++) {
         const p = PL[i];
@@ -81,7 +109,7 @@ function rebuild() {
 
     let starHdr = false;
     for (const o of CURATED) if (has(o.s.name)) {
-        if (!starHdr) { const h = document.createElement("div"); h.className = "navSecHdr"; h.textContent = "NEARBY STARS"; listEl.appendChild(h); starHdr = true; }
+        if (!starHdr) { heading("NEAR THE SUN"); starHdr = true; }
         add(o.s.name, o.s.dLy.toFixed(o.s.dLy < 100 ? 1 : 0) + " ly" + (o.s.bh ? " · black hole" : ""), "star:" + o.i, 0, hex(o.s.color));
     }
 }
@@ -90,7 +118,12 @@ function setOpen(v) {
     open = !!v;
     if (!panel) return;
     panel.classList.toggle("open", open);
-    if (open) { rebuild(); queryEl?.focus?.(); }
+    if (open) {
+        rebuild(); queryEl?.focus?.();
+        // A search entered while the population worker is building should
+        // complete without requiring a second keystroke.
+        if (!galaxyCatalogRevision()) galaxyCatalogReady().then(ready => { if (ready && open && G.uiMode === "observe") rebuild(); });
+    }
     else document.getElementById(G.uiMode === "observe" ? "exploreSearch" : "navBtn")?.focus();
 }
 

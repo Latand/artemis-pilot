@@ -120,6 +120,14 @@
       <h1 id="exploreObject">Earth</h1><p id="exploreKind">Home planet</p>
       <details id="exploreInfo" class="exploreInfo" open><summary>Object details</summary><dl class="exploreFacts" id="exploreFacts"></dl><p class="exploreBasis" id="exploreBasis"></p></details>
       <div id="exploreSystem" class="explorePlaces" aria-label="Explore this system" hidden><button id="exploreSystemStar" type="button">Host star</button><button id="exploreSystemPlanet" type="button">Next planet</button><button id="exploreSystemMoon" type="button">Next moon</button></div>
+      <details id="exploreStarMotion" hidden>
+        <summary>Change host motion</summary>
+        <p class="exploreBasis" id="exploreImpulseStatus" aria-live="polite"></p>
+        <div class="explorePlaces">
+          <button type="button" id="exploreImpulse">Add 10 km/s<span>Along the galaxy axis</span></button>
+          <button type="button" id="exploreUndoImpulse">Undo last impulse</button>
+        </div>
+      </details>
       <button id="exploreRefocus" type="button" hidden>Return to object</button>
       <details id="exploreDestinations" open><summary>Places to explore</summary>
         <div class="explorePlaces">
@@ -135,7 +143,7 @@
         <button id="exploreMilkyWayReturn" class="exploreTextButton" type="button">Return toward the Milky Way ↗</button>
         <button id="exploreTravelStop" class="exploreTextButton" type="button">Stop approach</button>
         <button id="exploreExposure" class="exploreTextButton" type="button">Exposure: bounded travel</button>
-        <p class="exploreNote">Accelerated camera navigation, independent of ship and simulation time. Scroll or move to interrupt. Andromeda’s local stars and planets are deterministic models.</p>
+        <p class="exploreNote">Click a galaxy or use Find a world to search by name or G number. Scroll or move to interrupt the camera. Stars and planets in distant galaxies are modeled.</p>
         <button id="exploreCatalog" class="exploreTextButton" type="button">Search the star catalog ↗</button>
       </details>
       <button id="exploreGravity" type="button" aria-pressed="false">Gravity flow <span id="exploreGravityStatus">Natural view</span></button>
@@ -208,7 +216,7 @@
     <button id="navBtn" class="uiBtn" type="button">◎ GO TO</button>
     <div id="navPanel" class="panel panel--cyan" aria-live="polite">
       <div id="navHead" class="panel__head"><span>GO TO · NAVIGATOR</span><button id="navClose" type="button">×</button></div>
-      <input id="navQuery" autocomplete="off" spellcheck="false" placeholder="FILTER PLANETS / MOONS / STARS" />
+      <input id="navQuery" autocomplete="off" spellcheck="false" aria-label="Find a planet, moon, star or galaxy" placeholder="PLANET / MOON / STAR / GALAXY" />
       <div id="navList"></div>
     </div>
 

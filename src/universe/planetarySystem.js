@@ -77,7 +77,9 @@ export function planetMoonFocusIndex(focus) {
 
 function hostFields(star) {
     const mass = Math.max(0, Number(star?.mass) || 0);
-    const L = Math.max(0, Number(star?.lumSolar ?? star?.L) || 0);
+    // Planet architecture and surface seeds must survive a later first
+    // visit, even when the host galaxy's population light has faded.
+    const L = Math.max(0, Number(star?.referenceLumSolar ?? star?.lumSolar ?? star?.L) || 0);
     const Teff = Math.max(0, Number(star?.tempK ?? star?.Teff) || 0);
     const radiusSolar = Math.max(0.001, Number(star?.radiusSolar ?? (star?.R ? star.R / R_SUN : 1)) || 1);
     return { mass, L, Teff, radiusSolar, kind: star?.kind || "" };

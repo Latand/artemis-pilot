@@ -1,5 +1,6 @@
 import { moveExplorationTarget } from './universe/explorationCamera.js';
-import { initGalaxyTravel } from './galaxyTravel.js';
+import { galaxyForFocus, initGalaxyTravel, updateGalaxyTravel } from './galaxyTravel.js';
+import { galaxyById } from './universe/galaxyRegistry.js';
 import { initGravityInspector, closeGravityInspector } from './gravityInspector.js';
 import { largeFlowStatus } from './render/largeScaleFlow.js';
 import { NEBULAE } from "./universe/nebulaeData.js";
@@ -109,8 +110,11 @@ export function moveExplorerCamera(dt) {
 // epistemic tier those numbers belong to. A body that simply has no record for
 // a quantity carries no field for it, and bodyFacts then omits that row.
 function selectedBody() {
-    if (G.focus === 'galaxy:m31') return {name:'Andromeda',kind:'Accelerated camera approach · modeled stellar population',basis:'modeled'};
-    if (G.focus === 'galaxy:mw') return {name:'Milky Way',kind:'Accelerated camera return',basis:'modeled'};
+    const galaxy = galaxyForFocus(G.focus);
+    if (galaxy) {
+        const kind = galaxy.id === 'mw' ? 'Accelerated camera return' : 'Modeled stars · click a star to approach';
+        return { name: galaxy.name, kind, basis:'modeled' };
+    }
     const ni = /^neb:(\d+)$/.exec(String(G.focus));
     if (ni && NEBULAE[+ni[1]]?.formation) {
         const n = NEBULAE[+ni[1]], s = gasStateAt(n,G.t);
@@ -128,7 +132,12 @@ function selectedBody() {
     // planetary moon passes only its own radius and shows no mass or gravity.
     const mi=moonFocusIndex(G.focus);if(mi>=0)return {name:MOONS[mi].name,kind:'Moon',R:MOONS[mi].R,basis:'measured'};
     const si=/^star:(\d+)$/.exec(String(G.focus));if(si&&STARS[+si[1]]){const st=STARS[+si[1]];return {...st,R:st.bh?null:st.R,kind:st.bh?'Black hole':'Catalog star',star:st.bh?null:st,rs:st.rs,bhMass:st.bh?bhMassLabel(st.rs):null,basis:st.bh||st.estimated||st.distanceEstimated?'modeled':'measured'};}
-    const active=activeStarForFocus(G.focus);if(active)return {...active,kind:'Stellar destination',star:active,basis:active.estimated||active.procedural?'modeled':'measured'};
+    const active=activeStarForFocus(G.focus);
+    if (active) {
+        const galaxy = active.galaxyId && galaxyById(active.galaxyId);
+        const kind = galaxy ? 'Modeled star · ' + galaxy.name : 'Stellar destination';
+        return {...active,kind,star:active,basis:active.estimated||active.procedural?'modeled':'measured'};
+    }
     const childMoon=planetMoonFocusIndex(G.focus),pi=childMoon?.planetIndex??planetFocusIndex(G.focus),sys=getSystemForTarget(G.focus),p=sys?.planets?.[pi];
     const satellite=childMoon&&p?.moons?.[childMoon.moonIndex];
     if(satellite)return {name:satellite.name,kind:'Moon of '+(p.name||'P'+(pi+1))+' · '+sys.hostStar.name,R:satellite.R,mu:satellite.mu,basis:'modeled'};
@@ -158,6 +167,7 @@ export function updateExplorerUI() {
     document.querySelectorAll('[data-ui-mode]').forEach(btn=>{const selected=G.uiMode===btn.dataset.uiMode;if(btn.getAttribute('aria-pressed')!==String(selected))btn.setAttribute('aria-pressed',String(selected));});
     if(G.uiMode!=='observe')return;
     const body=selectedBody();
+    updateGalaxyTravel();
     if(G.focus!=='free'&&G.focus!=='ship')lastFocus=G.focus;
     text('exploreObject',body?.name|| (G.focus==='free'?'Free flight':G.focus==='ship'?'Spacecraft':'Selected destination'));
     text('exploreKind',body?.kind||(G.focus==='free'?'Camera moves independently':'Explore the surrounding space'));

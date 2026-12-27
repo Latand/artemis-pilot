@@ -1,11 +1,12 @@
 // Sparse, replayable edits, independent of LOD caches. This is an extension
 // point for interventions, not a galaxy-wide N-body integrator. A velocity
 // impulse is a piecewise-linear residual on the prescribed host trajectory.
+import { parseForeignStarId } from './foreignStarId.js';
 export const JOURNAL_LIMITS = Object.freeze({ events: 4096, stars: 64 });
 let entries = [], revision = 0, sequence = 0;
 const byStar = new Map();
 function validEvent(e) {
-    return e?.type === 'star-impulse' && typeof e.starId === 'string' && /^gx:m31:\d+:-?\d+:-?\d+:-?\d+:\d+$/.test(e.starId) &&
+    return e?.type === 'star-impulse' && !!parseForeignStarId(e.starId) &&
         Number.isFinite(e.t) && Array.isArray(e.dvKmS) && e.dvKmS.length === 3 && e.dvKmS.every(Number.isFinite) &&
         (e.sequence === undefined || (Number.isSafeInteger(e.sequence) && e.sequence > 0));
 }
@@ -14,6 +15,16 @@ function index(event) {
     byStar.get(event.starId).push(event);
 }
 export function journalRevision() { return revision; }
+export function starEditCount(starId) { return byStar.get(starId)?.length || 0; }
+export function undoStarImpulse(starId) {
+    const events = byStar.get(starId);
+    if (!events?.length) return false;
+    const event = events.pop();
+    entries.splice(entries.indexOf(event), 1);
+    if (!events.length) byStar.delete(starId);
+    revision++;
+    return true;
+}
 export function recordStarImpulse(starId, t, dvKmS) {
     const event = { sequence: sequence + 1, type: 'star-impulse', starId, t, dvKmS: Array.isArray(dvKmS) ? [...dvKmS] : dvKmS };
     if (!validEvent(event)) throw new TypeError('Invalid stellar impulse');
@@ -21,10 +32,14 @@ export function recordStarImpulse(starId, t, dvKmS) {
     entries.push(event); index(event); sequence = event.sequence; revision++;
     return event.sequence;
 }
-export function starResidualKm(starId, t, out = [0, 0, 0]) {
+export function starResidualKm(starId, t, out = [0, 0, 0], velocity) {
     out.fill(0);
+    velocity?.fill(0);
     for (const event of byStar.get(starId) || []) if (t >= event.t)
-        for (let i = 0; i < 3; i++) out[i] += event.dvKmS[i] * (t - event.t);
+        for (let i = 0; i < 3; i++) {
+            out[i] += event.dvKmS[i] * (t - event.t);
+            if (velocity) velocity[i] += event.dvKmS[i];
+        }
     return out;
 }
 export function journalStarIds() { return [...byStar.keys()]; }
