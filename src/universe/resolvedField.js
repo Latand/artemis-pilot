@@ -638,6 +638,7 @@ export function selectBox(box, p, out) {
     const youngKeep = (p.sfr ?? 1) * (p.keep ?? 1), thinKeep = p.keep ?? 1;
     const dust = (0.25 + 0.75 * (p.sfr ?? 1)) * (p.keep ?? 1);
     const wMax = ctx ? (p.wMax ?? 1) : 2, tauB = p.tauB ?? 0, arm = ctx ? p.arm : null;
+    const maxStars = p.maxStars ?? Infinity;
     let added = 0, boxD = NaN, boxSlack = 0;
     for (let s = 0; s < n; s++) {
         const o = s * REC;
@@ -693,6 +694,9 @@ export function selectBox(box, p, out) {
         out.evo[i * 2 + 1] = rec[o + R_UE];
         out.n = i + 1;
         added++;
+        // One extra candidate signals overflow. Avoid packing the rest of
+        // a crowded box into a selection the renderer will discard.
+        if (out.n > maxStars) break;
     }
     return added;
 }
