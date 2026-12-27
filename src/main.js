@@ -31,7 +31,7 @@ import { stepWorld, WORLD_STEP } from "./worldStep.js";
 import { fmtMET, fmtKm, fmtDist, clamp01, smooth01, speedColor } from "./format.js";
 import { loadAllMaps, dotTexture } from "./textures.js";
 import {
-    scene, camera, composer, renderer, bloomPass, cam, applyCamera, viewportSize, put, projectTo, lastPtr,
+    scene, camera, composer, renderer, bloomPass, cam, applyCamera, viewportSize, put, projectTo, lastPtr, ownsSinglePointer,
     renderQuality, renderContext, renderFrameGate, sampleRenderPerformance, setQualityMode, bindQualityControls, hideLabel, setLabelDisplay, setRenderLoadShed, ensurePostProcessing,
     farTierGroup, renderSceneTiered, registerNearTierOnly, setCamRoll, applyCameraRoll, addBackgroundHook,
 } from "./scene.js";
@@ -354,9 +354,15 @@ initExplorerUI({flyTo: flyFocus, openNavigator, openCatalog: openCatalogSearchLa
 // restored or URL-selected view on the first live frame.
 async function applyStartupCameraState() {
     let restoredCamera = false;
+    let persistCamera = query.get("safestart") !== "1";
     try {
-        const saved = query.get("safestart") === "1" ? null : JSON.parse(localStorage.getItem("ap_cam") || "null");
-        if (saved && isFinite(saved.dist) && await resolveCatalogGalaxies(saved)) {
+        const saved = persistCamera ? JSON.parse(localStorage.getItem("ap_cam") || "null") : null;
+        if (saved && !(await resolveCatalogGalaxies(saved))) {
+            // A missing catalog is recoverable on reload. Keep the last
+            // usable camera instead of saving the fallback over it on exit.
+            persistCamera = false;
+            console.warn("Saved galaxy unavailable. Keeping the previous camera for the next launch.");
+        } else if (saved && isFinite(saved.dist)) {
             restoredCamera = true;
             cam.dist = saved.dist;
             cam.yaw = saved.yaw ?? cam.yaw;
@@ -408,6 +414,7 @@ async function applyStartupCameraState() {
             dead: G.dead, bhRE: bhD, bhN: BH.n,
         });
     }, 400);
+    return persistCamera;
 }
 
 function installCameraPersistence() {
@@ -529,9 +536,8 @@ pushTrail(true);
 const predictionInitT0 = perfStart();
 computePrediction();
 perfEnd("startup.computePrediction", predictionInitT0);
-await applyStartupCameraState();
-// A recovery session must not overwrite the saved normal camera.
-if (query.get("safestart") !== "1") installCameraPersistence();
+const persistCamera = await applyStartupCameraState();
+if (persistCamera) installCameraPersistence();
 
 async function warmRendererStartup() {
     const t0 = PERF.enabled ? performance.now() : 0;
@@ -1128,10 +1134,16 @@ function pickSceneTarget(clientX, clientY) {
     return best;
 }
 renderer.domElement.addEventListener("pointerdown", e => {
-    if (e.button === 0) pickDown = { x: e.clientX, y: e.clientY, t: performance.now() };
+    // The second contact cancels the entire tap, even if either finger
+    // moves less than the click threshold before release.
+    pickDown = e.button === 0 && ownsSinglePointer(e.pointerId)
+        ? { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now() } : null;
 });
 renderer.domElement.addEventListener("pointerup", e => {
-    if (!pickDown || e.button !== 0 || G.cabin) { pickDown = null; return; }
+    if (!pickDown || pickDown.id !== e.pointerId || !ownsSinglePointer(e.pointerId) || e.button !== 0 || G.cabin) {
+        pickDown = null;
+        return;
+    }
     const moved = Math.hypot(e.clientX - pickDown.x, e.clientY - pickDown.y);
     const shortClick = moved < 7 && performance.now() - pickDown.t < 420;
     pickDown = null;

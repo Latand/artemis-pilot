@@ -26,8 +26,8 @@ try {
             const b = await import('/src/bodies.js');
             const { AU_KM, K } = await import('/src/constants.js');
             const canvas = renderer.domElement;
-            const touch = (type, id, x) => canvas.dispatchEvent(new PointerEvent('pointer' + type, {
-                pointerType: 'touch', pointerId: id, clientX: x, clientY: 100, bubbles: true,
+            const touch = (type, id, x, y = 100) => canvas.dispatchEvent(new PointerEvent('pointer' + type, {
+                pointerType: 'touch', pointerId: id, clientX: x, clientY: y, bubbles: true,
             }));
             const frame = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
             G.uiMode = 'observe';
@@ -59,6 +59,20 @@ try {
             touch('cancel', 1, 50); touch('cancel', 2, 200);
             await frame();
             const aborted = { focus: G.focus, distance: cam.dist };
+            // Put Earth under the second finger and release it first. A small
+            // pinch ends inside the tap radius but must not select the disk.
+            camera.position.set(0, 0, 100);
+            camera.lookAt(0, 0, 0);
+            camera.updateMatrixWorld();
+            b.earthG.position.set(0, 0, 0);
+            const rect = canvas.getBoundingClientRect();
+            const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+            touch('down', 1, x - 80, y); touch('down', 2, x - 3, y);
+            touch('move', 1, x - 83, y); touch('move', 2, x, y);
+            touch('up', 2, x, y); touch('up', 1, x - 83, y);
+            const afterPinch = G.focus;
+            touch('down', 3, x, y); touch('up', 3, x, y);
+            const afterTap = G.focus;
             // Project the sprite diameter using an independently transformed
             // view position, with the camera rotated away from its default axis.
             const depth = 4 * AU_KM * K;
@@ -76,7 +90,7 @@ try {
                     widths.push(sprite.scale.x * viewportSize.h * camera.projectionMatrix.elements[5] / (2 * z));
                 }
             }
-            return { pinch, pan, cancelled, coincident, quick, aborted, widths, mobile: renderQuality.mobile };
+            return { pinch, pan, cancelled, coincident, quick, aborted, afterPinch, afterTap, widths, mobile: renderQuality.mobile };
         });
         assert.equal(result.mobile, mobile);
         assert.equal(result.pinch.focus, 'earth');
@@ -87,6 +101,8 @@ try {
         assert.equal(result.quick.focus, 'sun');
         assert(Math.abs(result.quick.distance - result.pinch.distance * Math.exp(-.22)) < 1e-8);
         assert.deepEqual(result.aborted, result.quick);
+        assert.equal(result.afterPinch, 'sun');
+        assert.equal(result.afterTap, 'earth');
         for (const width of result.widths) assert(Math.abs(width - (mobile ? 12 : 10)) < 1e-6);
         assert.deepEqual(errors, []);
         console.log('PASS navigation', result);

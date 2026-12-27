@@ -662,6 +662,11 @@ function finishShipGrab(e) {
     e.preventDefault();
     return true;
 }
+// Scene listeners run before target picking on pointerdown and release
+// ownership on the window after the canvas processes pointerup.
+export function ownsSinglePointer(id) {
+    return (ptrs.size === 1 && ptrs.has(id)) || (shipGrab.pending && shipGrab.id === id);
+}
 function onDown(e) {
     try { el.setPointerCapture(e.pointerId); } catch (err) { }
     if (ptrs.size >= 2 || shipGrab.active) return;
