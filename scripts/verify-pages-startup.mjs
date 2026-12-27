@@ -41,6 +41,8 @@ try {
             const errors = [];
             const requests = new Set();
             let binaryRanges = 0;
+            let releaseCatalog;
+            const catalogGate = new Promise(resolve => { releaseCatalog = resolve; });
             page.on('pageerror', error => errors.push(error.message));
             context.on('request', request => requests.add(new URL(request.url()).pathname));
             await context.route('**/*', async route => {
@@ -52,6 +54,7 @@ try {
                 }
                 if (url.origin !== origin || !url.pathname.startsWith(site)) return route.fulfill({ status: 404 });
                 const file = url.pathname.slice(site.length) || 'index.html';
+                if (name === 'catalog-retry' && file === 'data/2mrs-manifest.json') await catalogGate;
                 if ((name === 'missing-entry' && file === entry) ||
                     (name === 'missing-app' && /^assets\/main-[^/]+\.js$/.test(file))) {
                     return route.fulfill({ status: 404 });
@@ -85,7 +88,7 @@ try {
                 }
             }, { name });
             const params = name === 'recover-saved' ? '?safestart=1&quality=minimal' :
-                name === 'catalog-retry' ? '?galaxies=0&compile=0' :
+                name === 'catalog-retry' ? '?compile=0' :
                 name === 'no-msaa' ? '?quality=high' : '';
             await page.goto(origin + site + params, { waitUntil: 'commit' });
             if (name === 'no-webgl' || name.startsWith('missing-')) {
@@ -115,10 +118,14 @@ try {
                 }
                 if (name === 'catalog-retry') {
                     await page.waitForFunction(() => window.__AP_FIRST_FRAME === true);
+                    assert.equal(await page.evaluate(() => window.__galaxyStatus().building), true);
                     assert.notEqual(await page.evaluate(() => window.__G.focus), 'galaxy:g61');
+                    releaseCatalog();
+                    await page.waitForFunction(() => window.__galaxyStatus().ready);
+                    assert.notEqual(await page.evaluate(() => window.__G.focus), 'galaxy:g61', 'Late data cannot take camera control');
                     // Real navigation exercises the outgoing page's beforeunload
                     // handler. Do not re-seed storage or set a URL focus.
-                    await page.goto(origin + site + '?compile=0', { waitUntil: 'commit' });
+                    await page.reload({ waitUntil: 'commit' });
                     await page.waitForFunction(() => window.__AP_READY && window.__AP_FIRST_FRAME);
                     assert.deepEqual(await page.evaluate(() => [
                         window.__galaxyStatus().ready, window.__G.focus, JSON.parse(localStorage.getItem('ap_cam')).focus,

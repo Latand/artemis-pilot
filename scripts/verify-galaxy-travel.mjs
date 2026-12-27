@@ -90,6 +90,20 @@ try {
     assert(Math.abs(displacement-expected)<Math.max(8,expected*1e-10),'First rendered approach frame follows continuous production zoom, without a target snap');
     await frames(3);await snapshot('02-mw-exit');
     await frames(2);await snapshot('03-intergalactic');
+    const layout = await page.evaluate(() => {
+        const box = id => document.getElementById(id).getBoundingClientRect();
+        const overlap = (a,b) => Math.min(a.right,b.right)>Math.max(a.left,b.left) &&
+            Math.min(a.bottom,b.bottom)>Math.max(a.top,b.top);
+        return {
+            timeCoversDestinations: overlap(box('timeDock'), box('explorePanel')),
+            scaleCoversMovement: overlap(box('cosmicScale'), box('exploreCamera')),
+            pilotNoteInExplore: box('warpVisualNote').height > 0 || box('dWarpVisualNote').height > 0,
+            dockOverflows: box('timeDock').right > innerWidth + 1,
+        };
+    });
+    report.layout = layout;
+    assert.deepEqual(layout, { timeCoversDestinations:false, scaleCoversMovement:false,
+        pilotNoteInExplore:false, dockOverflows:false }, 'Explore controls must remain readable during flight');
     if (distant) { await frames(44); await snapshot('03b-distant-galaxy'); }
     await travelControl('#exploreTravelStop');const stopped=await page.evaluate(()=>qa.scene.cam.dist);await frames(3);
     assert.equal(await page.evaluate(()=>qa.scene.cam.dist),stopped,'Stop cancels the ordinary approach controller');
