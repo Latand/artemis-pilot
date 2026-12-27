@@ -6,6 +6,7 @@ on:
       - 'index.html'
       - 'scripts/*galaxy-travel*'
       - 'scripts/smoke-galaxy-catalog-travel.mjs'
+      - 'scripts/smoke-catalog.mjs'
       - '.github/workflows/galaxy-travel.yml'
 permissions:
   contents: read
@@ -25,6 +26,7 @@ jobs:
         with:
           node-version: 22
       - run: npm install --ignore-scripts
+      - run: npm run smoke:catalog
       - run: npm run smoke:galaxy-travel && npm run smoke:explored-systems && npm run smoke:planetary-systems && node scripts/smoke-catalog-motion.mjs && npm test && npm run build
       - run: npx playwright install --with-deps chromium
       - name: Preserve exact source and capture the real control sequence
