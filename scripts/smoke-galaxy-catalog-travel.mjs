@@ -51,20 +51,26 @@ assert.equal(R.galaxyById('g' + lg.gid[m31]), null, 'M31 has exactly one identit
 assert.equal(R.galaxyById('g0'), null, 'MW has exactly one identity');
 assert.equal(R.galaxyIdForRow(lg.gid[m31]), 'm31');
 assert.equal(R.galaxyIdForRow(catalog.mwIndex), 'mw');
-// Place the M31 row at a one-Mpc sightline and normalize its point peak
-// to one. Picking must follow light transferred to and from tidal debris.
+// Two face-on disks at one Mpc. Both have point-source peak 1, but the
+// three-pixel disk spreads its light below the shader's .5 cutoff.
 {
-    const row = { count: 1, gid: [lg.gid[m31]], t: [204], phot: [4.83, 0, .01, .25],
-        unit: [0, 0, 0], delta: [0, 0, -1] };
+    const row = { count: 2, gid: [lg.gid[m31], catalog.mwIndex], t: [204,104],
+        phot: [4.83,0,3,.1, 4.83,0,.01,.25], shape: [0,0,1,.1, 0,0,1,.1],
+        unit: [0,0,0, 0,0,0], delta: [0,0,-1, .002,0,-1] };
     const mesh = { visible: true, userData: { source: row },
         material: { uniforms: { uCamRel: { value: { x: 0, y: 0, z: 0 } } } } };
     const shared = { uWorldToView: { value: { elements: [1,0,0, 0,1,0, 0,0,1] } },
         uBeta: { value: 0 }, uBoostDirView: { value: null }, uAObs: { value: 1 },
-        uPxScale: { value: 10 }, uGainExposure: { value: 4 * Math.PI * 1e10 * 3.5343 },
-        uMwLum: { value: 1 }, uM31DiskKeep: { value: 1 }, uPairGas: { value: { x: 0, y: 0 } },
-        uDebrisMix: { value: 1 }, uCull: { value: .75 } };
-    const pick = () => galaxyHit([mesh], shared, [0,0], 1, { elements: [1,0,0,0,0,1,0,0,0,0] }, 50,50,100,100);
-    assert.equal(pick(), 'm31');
+        uPxScale: { value: 1000 }, uGainExposure: { value: 4 * Math.PI * 1e6 * 3.5343 },
+        uMwLum: { value: 1 }, uMwKeep: { value: 1 }, uMwDiskKeep: { value: 1 },
+        uDebrisMix: { value: 1 }, uPairGas: { value: { x: 0, y: 0 } },
+        uM31DiskKeep: { value: 1 }, uCull: { value: .5 } };
+    const pick = () => galaxyHit([mesh], shared, [0,0], 1, { elements: [1,0,0,0,0,1,0,0,0,0] }, 500,500,1000,1000);
+    assert.equal(pick(), 'mw', 'The culled disk cannot steal a click from the visible neighbor');
+    shared.uMwKeep.value = 0;
+    assert.equal(pick(), null, 'Neither disk is visible');
+    row.phot[2] = .01;
+    assert.equal(pick(), 'm31', 'The brighter compact disk is selectable');
     shared.uM31DiskKeep.value = .05;
     assert.equal(pick(), null, 'Resolved debris must not leave a bright selectable disk');
     shared.uDebrisMix.value = 0;
