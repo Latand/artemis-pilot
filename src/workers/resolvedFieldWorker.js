@@ -18,7 +18,10 @@ export function handleBuild(m) {
     const t0 = performance.now();
     buildBin(cache, m.seed, m.family, m.bin, m.params, out);
     trimFieldCache(cache);
-    const n = out.n;
+    // The renderer retries failed bins with a brighter cut. Skip their
+    // colour conversion and transfer only empty arrays and the marker.
+    const overflow = out.n > (m.params.maxStars ?? Infinity);
+    const n = overflow ? 0 : out.n;
     const pos = out.pos.slice(0, n * 3), absMag = out.absMag.slice(0, n), teff = out.teff.slice(0, n), evo = out.evo.slice(0, n * 2);
     const color = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) {
@@ -27,7 +30,7 @@ export function handleBuild(m) {
     }
     return {
         id: m.id, gen: m.gen, family: m.family, bin: m.bin, n, pos, absMag, teff, color, evo, epoch: m.params.epoch ?? null,
-        ref: m.params.ref, cam: m.params.cam, overflow: n > (m.params.maxStars ?? Infinity), drift: out.drift ?? 0,
+        ref: m.params.ref, cam: m.params.cam, overflow, drift: out.drift ?? 0,
         ms: performance.now() - t0, cached: cache.stars,
     };
 }

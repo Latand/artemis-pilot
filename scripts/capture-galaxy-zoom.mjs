@@ -10,6 +10,8 @@
 // disk seen from within a few kpc is far brighter than the whole Galaxy).
 // ZOOM_FIELD_TIMING=N also times N renders of the procedural field alone
 // per frame (median ms, gl.finish; relative shader work under SwiftShader).
+// ZOOM_MOBILE=1 uses mobile shader settings and the mobile star budget.
+// ZOOM_CHECK_BUDGET=1 requires settled views and checks transient counts.
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -36,7 +38,8 @@ const ALL_ZOOMS = [
 ];
 const ZOOMS = process.env.ZOOM_VIEWS ? ALL_ZOOMS.filter(z => process.env.ZOOM_VIEWS.split(',').includes(z.name)) : ALL_ZOOMS;
 const sha = (() => { try { return execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { return null; } })();
-const report = { sourceSha: sha, size: [W, H], exposure: EXPOSURE, target: TARGET, frames: [], errors: [] };
+const mobile = process.env.ZOOM_MOBILE === '1';
+const report = { sourceSha: sha, size: [W, H], mobile, exposure: EXPOSURE, target: TARGET, frames: [], errors: [] };
 
 const server = await createServer({ root, logLevel: 'error', server: { host: '127.0.0.1', port: 0, hmr: false }, plugins: [{
     name: 'zoom-probe', enforce: 'pre', configureServer(s) {
@@ -56,22 +59,23 @@ try {
     page.on('pageerror', e => report.errors.push(e.message));
     page.on('console', m => { if (m.type() === 'error' && !m.text().includes('favicon') && !m.text().startsWith('Failed to load resource')) report.errors.push(m.text()); });
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__zoom_probe__?quality=high&dpr=1&galadapt=0&galexposure=${EXPOSURE}`);
-    await page.evaluate(async ([W, H, EXPOSURE]) => {
+    await page.evaluate(async ([W, H, EXPOSURE, mobile]) => {
         const s = await import('/src/scene.js'), v = await import('/src/render/galaxyVolume.js');
         const c = await import('/src/universe/coords.js'), e = await import('/src/render/stellarAppearance.js');
         const f = await import('/src/render/resolvedFieldStars.js'), sp = await import('/src/render/starPointMaterial.js');
         const clock = await import('/src/universe/galacticClock.js'), { getSeed } = await import('/src/universe/galaxy.js');
         const T = await import('/node_modules/three/build/three.module.js');
         const { K } = await import('/src/constants.js');
-        s.renderQuality.mobile = false; s.renderer.setSize(W, H, false); s.camera.aspect = W / H;
+        s.renderQuality.mobile = mobile; s.renderer.setSize(W, H, false); s.camera.aspect = W / H;
         s.camera.near = 1e-3; s.camera.far = 1e30;
         e.stellarExposure.value = EXPOSURE; e.extragalacticExposure.blend = 0; e.extragalacticExposure.stretch = 0;
         const field = new T.Scene();
-        f.initResolvedField(field, { seed: getSeed(), mobile: false });
+        f.initResolvedField(field, { seed: getSeed(), mobile });
         const scene = p => { const a = []; c.galToSceneUnitsInto(p[0], p[1], p[2], a, 0, K); return a; };
         window.probe = { s, v, f, t: 0, field };
         window.pose = (pos, target, fov, t) => {
             probe.t = t;
+            probe.peaks = { live: 0, staged: 0, cached: 0 };
             clock.syncGalacticFrame(t);
             const p = scene(pos), q = scene(target), u0 = scene([0, 0, 0]), u1 = scene([0, 0, 1]);
             s.camera.position.set(...p);
@@ -81,12 +85,18 @@ try {
         const updateField = () => {
             const cam = s.camera;
             f.updateResolvedField({ camWorldKm: [cam.position.x / K, -cam.position.z / K, cam.position.y / K], tSec: probe.t, catalogMagLimit: 8 });
+            const status = f.resolvedFieldStatus(), { staging } = f.resolvedFieldDebug().state;
+            let staged = 0;
+            if (staging) for (const bin of staging.values()) staged += bin.n;
+            probe.peaks.staged = Math.max(probe.peaks.staged, staged);
+            probe.peaks.live = Math.max(probe.peaks.live, status.stars);
+            probe.peaks.cached = Math.max(probe.peaks.cached, status.cached);
+            return status;
         };
         // let the field's worker build every bin without rendering frames
         window.pump = async () => {
             for (let i = 0; i < 4000; i++) {
-                updateField();
-                const st = f.resolvedFieldStatus();
+                const st = updateField();
                 if (st.idle && !st.staging) return st;
                 await new Promise(r => setTimeout(r, 10));
             }
@@ -105,15 +115,17 @@ try {
         };
         window.draw = (capture = false) => {
             const r = s.renderer, gl = r.getContext(), cam = s.camera;
-            updateField();
+            const fieldStatus = updateField();
             const lim = f.resolvedFieldMagLimit();
             sp.starViewUniforms.uResolveLimit.value = lim; v.setGalaxyVolumeMagLimit(lim);
             sp.starViewUniforms.uPxScale.value = H / (2 * Math.tan(cam.fov * Math.PI / 360));
             v.updateGalaxyVolume(cam, probe.t);
             r.setRenderTarget(null); r.autoClear = true; r.clear(); v.renderGalaxyVolume(r);
             r.autoClear = false; r.render(probe.field, cam); r.autoClear = true;
-            const st = { volume: v.galaxyVolumeStats(), field: f.resolvedFieldStatus() };
+            const st = { volume: v.galaxyVolumeStats(), field: fieldStatus };
             if (capture) {
+                st.worker = !!f.resolvedFieldDebug().state.worker;
+                st.peaks = probe.peaks;
                 const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, b = new Uint8Array(w * h * 4);
                 gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, b);
                 let sum = 0; for (let i = 0; i < b.length; i += 4) sum += b[i] + b[i + 1] + b[i + 2];
@@ -122,7 +134,7 @@ try {
             }
             return st;
         };
-    }, [W, H, EXPOSURE]);
+    }, [W, H, EXPOSURE, mobile]);
     report.gpu = await page.evaluate(() => {
         const gl = probe.s.renderer.getContext(), x = gl.getExtension('WEBGL_debug_renderer_info');
         return { renderer: x ? gl.getParameter(x.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER), browser: navigator.userAgent };
@@ -151,7 +163,13 @@ try {
             await writeFile(`${out}/${name}.png`, Buffer.from(f.png.split(',')[1], 'base64'));
             delete f.png;
             report.frames.push({ name, tMyr, zoom: z.name, settled, settleMs: Date.now() - t0, mean: f.mean, fieldMs,
-                stars: f.field.stars, mLim: f.field.mLim, epochs: f.field.epochs, fieldBuilds: f.field.builds, fieldMs: f.field.ms });
+                stars: f.field.stars, budget: f.field.budget, mLim: f.field.mLim, epochs: f.field.epochs,
+                worker: f.worker, peaks: f.peaks, fieldBuilds: f.field.builds, cumulativeWorkerMs: f.field.ms, cached: f.field.cached,
+                targetBytes: f.volume.targetBytes });
+            if (process.env.ZOOM_CHECK_BUDGET === '1' && (!settled || !f.worker || f.field.stars === 0 ||
+                Math.max(f.peaks.live, f.peaks.staged) > f.field.budget * 1.3 || f.peaks.cached > 2.9e6)) {
+                report.errors.push(`${name} did not settle within the worker and point budgets`);
+            }
             await writeFile(`${out}/report.json`, JSON.stringify(report, null, 2));
             console.log('FRAME', name, f.mean.toFixed(2), 'stars', f.field.stars, 'mLim', f.field.mLim);
         }

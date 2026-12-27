@@ -83,9 +83,9 @@ vec3 starMotion(vec3 d, out float vis) {
     vec2 rr = vec2(cm1 * uRefE.x - sd * uRefE.y, sd * uRefE.x + cm1 * uRefE.y);
     if (evo.x > 0.0 && uMapReady > 0.5 && vis > 0.0) {
         // the gas arms' modulation where the star is now (both generations)
-        float wind = dynWind(om);
-        float y = uGenWv.z * smMap(dynRot(q.xy, uGenC.x + om * uTau - wind * uGenC.y)).x;
-        if (uGenWv.w > 0.0) y += uGenWv.w * smMap(dynRot(q.xy, uGenC.z + om * uTau - wind * uGenC.w)).x;
+        vec2 phase = uGenC.xz + om * uTau - dynWind(om) * uGenC.yw - dynShape(R);
+        float y = uGenWv.z * smMap(dynRot(q.xy, phase.x)).x;
+        if (uGenWv.w > 0.0) y += uGenWv.w * smMap(dynRot(q.xy, phase.y)).x;
         vis *= smoothstep(evo.x * 0.96, evo.x * 1.04, y);
     }
     return vec3(rd + rr, d.z);

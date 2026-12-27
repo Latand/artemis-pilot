@@ -1,16 +1,15 @@
 # Milky Way structure through time
 
-Issue: [Latand/artemis-pilot#18](https://github.com/Latand/artemis-pilot/issues/18).
+[Issue #18](https://github.com/Latand/artemis-pilot/issues/18) covers the
+Milky Way's internal structure. [PR #22](https://github.com/Latand/artemis-pilot/pull/22)
+introduced differential rotation, transient patterns and stellar transport.
+An exact copy of the spiral map still appeared every 250 Myr, hidden by a
+change in orientation. The [aligned peak comparison](galaxy-dynamics/peaks.md)
+shows how varying the pitch of each generation removes that repetition.
 
-Until this change the whole disk was one drawing turned at the spiral pattern
-speed: the structure maps, the dust clouds and star-forming complexes below
-their texels, and the procedural stars all co-rotated rigidly at
-28.2 km/s/kpc. At any warp the Galaxy rotated as a fixed picture; seen in the
-frame that turns with the pattern it never changed at all. Now one module,
-`src/universe/galaxyDynamics.js`, defines how the disk evolves, and every
-layer evaluates it: the volumetric renderer (GLSL), the JS reference model
-(`galaxyModel.js` `mwSample`, used for exposure, smokes and star densities)
-and the procedural star field (`resolvedField.js`, `resolvedFieldStars.js`).
+`src/universe/galaxyDynamics.js` defines the phase shared by the volumetric
+renderer, the JS density model (`galaxyModel.js`) and the procedural star
+field (`resolvedField.js`, `resolvedFieldStars.js` and `starPointMaterial.js`).
 
 ## What moves how
 
@@ -38,7 +37,9 @@ t_k = k x 250 Myr with weight cos^2 of its age over +-250 Myr, so two
 generations always overlap and their weights sum to one. Its map frame turns
 at
 
-    A_k(R, t) = Omega_p t + theta_k + f (Omega(R) - Omega_p)(t - t_k),   f = 1/2
+    A_k(R, t) = Omega_p t + theta_k + B_k(R) + f (Omega(R) - Omega_p)(t - t_k)
+    B_k(R) = x twist_k + 4 x (1 - x) bend_k
+    x = smoothstep(4 kpc, 14 kpc, R),   f = 1/2
 
 so a generation's arms open while it grows and wind up while it fades, but
 only for its own life: winding never accumulates over Gyr. Generation 0 is
@@ -52,9 +53,19 @@ stellar weights are between 0.3 and 0.7 (a quarter of each period), because
 two half-weight sets of narrow dust lanes would weave through each other,
 which collisional gas does not do.
 
-Rotations about the centre preserve area, so every epoch has the same
-luminosity, the same radial profile and the same azimuthal mean of every
-map channel; only where the arms are changes.
+The pitch profile B_k is constant during a generation. It leaves the inner
+bar attachment fixed, curves through a broad bend around 9 kpc and reaches a
+constant twist beyond 14 kpc. Both coefficients vanish for generation zero.
+For every other generation they come from two independent salts of its
+signed index. These are modelling choices. They alter the radial slope of
+the arms even at the instant the time-dependent shear vanishes.
+
+The map rotates each ring by a constant angle at a given instant. Its area,
+azimuthal mean, radial profile and total luminosity are preserved. Since
+the added phase has zero time derivative at fixed R, the relative orbital
+speed and the angular width of the worker's young-star search stay the
+same. The worker shifts the centre of that search. The old-star transport
+uses the same phase for both its forward and inverse maps.
 
 ### Material and bounded phase mixing
 
@@ -113,16 +124,12 @@ steps from zero, which land within 0.3 pc of the root. P and mhat are a
 2048 x 512 polar half-float texture (24 pc in radius), built from the
 structure maps in the maps worker and, identically, in the field worker.
 
-Measured on the model (`smoke:galaxy-dynamics`): the azimuthal streaming
-this adds to the circular orbits has a median of 7 km/s and a 99th
-percentile of 40 km/s (the strongest inner arms, and generation
-hand-overs); stellar streaming motions measured in the Milky Way are
-~10-20 km/s. In a 1.4 kpc x 1.1 rad sector of the inner disk, 19.5 Myr
-before and after an epoch's centre, ~590 k old stars have a star-weighted
-mean modulation of 0.9583 and 0.9686, against 0.9583 and 0.9687 for a
-density proportional to that moment's arms; on circular orbits alone they
-would have 0.9567 and 0.9692. Under the previous thinning 7.5 % of the old
-stars shown during an epoch switched on or off within it; now none does.
+The `smoke:galaxy-dynamics` sample measures a median azimuthal streaming
+speed of 7.0 km/s and a 99th percentile of 42.2 km/s. A 1.4 kpc by
+1.1 rad sector of the inner disk contains about 590,000 sampled old stars.
+At 19.5 Myr before and after the epoch centre their mean modulation is
+0.9596 and 0.9724. Both match the expected density to four decimal places.
+The same sample on circular orbits alone gives 0.9580 and 0.9729.
 
 **Young stars are born in the gas arms and fade as they leave them.** Each
 epoch's young stars are drawn from a POOL: the model density with the young
@@ -162,6 +169,13 @@ unchanged: every level of detail has unit mean in every epoch (the hand-over
 is a weighted sum of unit-mean fields).
 
 ## Cost
+
+The pitch profile adds one shared four-float uniform and a radial smoothstep
+to the existing shaders. Map sizes, texture lookups per sample, integration
+steps and the two-generation limit are unchanged. The
+[current comparison](galaxy-dynamics/peaks.md) covers mobile settings and
+worker limits. The historical timings below describe the introduction of
+the original generation and transport model.
 
 - Volume: step counts, render-target sizes and the adaptive draft and
   refinement budgets are unchanged. Per ray sample the structure maps are
@@ -212,19 +226,17 @@ is a weighted sum of unit-mean fields).
   an atan and two Newton steps, one transport-texture read per generation
   each (2-4 reads). Under SwiftShader, which emulates texture reads and
   runs both sides of a branch, the field alone renders 16-56 % slower at
-  the same views (`ZOOM_FIELD_TIMING`, below) despite its fewer stars; on
-  a hardware GPU that is at most ~1.4 M bilinear vertex reads per frame at
-  the desktop budget (350 k stars) and ~0.24 M on mobile (60 k), not yet
-  profiled. The star budget counts candidates, so the drawn count stays
-  bounded.
-- The field's budget controller assumed the star count grows by 0.35 dex
-  per magnitude of resolve limit. Looking down onto the inner disk from a
-  few kpc it grows twice as fast, and the controller hunted between two
-  limits indefinitely (72 k stars at m_lim 9.5, 1.2 M at 11, every bin
-  rebuilt each time). It now takes the slope from the last two limits it
-  counted at that camera position and never raises the limit back to one
-  that overflowed there; the same view settles at m_lim 10.25 with
-  ~300 k stars after three rebuilds.
+  the same views despite its fewer stars.
+- The controller targets 350,000 candidates on desktop and 60,000 on mobile.
+  It reserves space across the entire set of magnitude bins, including
+  overlapping material epochs. The live set and its staged replacement each
+  have 30% headroom. The worker stops after the first excess candidate,
+  skips its colour conversion and signals the renderer to retry with a
+  brighter cut. The volume carries the remaining unresolved light. A stale
+  result for an epoch that has dropped out of the field is ignored. After
+  a sparse selection the controller estimates a fainter cut from the two
+  most recent counts, remembering the first overflowing limit for this view
+  and set of epochs.
 
 ## Parameters and provenance
 
@@ -237,16 +249,16 @@ is a weighted sum of unit-mean fields).
 | Generation period P | 250 Myr | model (transient-arm lifetimes, ~1 rotation) |
 | Winding fraction f | 0.5 | model (apparent winding of superposed transients) |
 | Generation jitter | +-50 deg about the bar ends | model |
+| Generation pitch profile | Outer twist of 0.50–0.85 rad in either direction, mid-disk bend within ±0.225 rad | model, fixed per generation |
 | Gas hand-over | middle 40 % of the cross-fade | model |
 | Material epoch L | 30 Myr, 15 % hand-over each side | model (cloud/complex lifetimes) |
 | Old stars' response to the arms | azimuthal transport of the old maps' modulation (exact density; ~7 km/s median streaming) | model (kinematic density wave, Kalnajs 1973) |
 
 ## Known approximations
 
-- Arms of other generations are rotated, re-wound copies of the present-day
-  structure maps, not independently generated spirals: their knots, feathers
-  and arm breaks recur at other places. Their contrast, widths and number
-  are today's.
+- Generations share the measured and extrapolated arm template. Their pitch
+  profiles differ. The number of arms and the arrangement of knots and
+  feathers on any individual ring still come from that template.
 - Procedural stars move on circular orbits (no epicycles or vertical
   oscillation in the field). Old stars crowd in the arms azimuthally only:
   the transport reproduces their density in the arms exactly, but a real
@@ -266,11 +278,11 @@ is a weighted sum of unit-mean fields).
 - Deep-time warps beyond what the worker can rebuild degrade the procedural
   stars (see Cost), not the diffuse light.
 
-## Evidence
+## Evidence for the original differential rotation change
 
 Captured with `scripts/capture-galaxy-epochs.mjs` on the comparison base
 `0764f407bf932ce740d334bd44bdb708599b8645` (before) and on this change
-(after), 360 x 360 px, fixed exposure 0.15, Chromium 141 / ANGLE / Vulkan
+(after, before the pitch variation), 360 x 360 px, fixed exposure 0.15, Chromium 141 / ANGLE / Vulkan
 SwiftShader (software rendering). Each sheet: before on top, after below, at
 -120, 0, +60, +120, +250 and +1000 Myr.
 
@@ -349,12 +361,12 @@ stays >= 0.55 before and falls to 0.09-0.37 after.
   every epoch; young arms keep their contrast through 10 Gyr; dust-lane
   crossings per radial line (a measure of winding) stay within 1.6x of
   today's at every epoch and do not grow over Gyr; shear is bounded; the
-  young pool bound holds along the stars' orbits (0 violations in 66 k
+  young pool bound holds along the stars' orbits (0 violations in 65 k
   samples); at +-50 Myr the resolved young stars sit in that epoch's young
   arms (mean modulation 4.6 / 4.1, against 2.4 / 1.5 in the arms 120 Myr
   later); and old stars crowd: the transport table closes around each ring,
   the solve is exact at an epoch's centre and two Newton steps are within
-  0.3 pc of the root, streaming is 7 km/s median and 40 km/s at the 99th
+  0.3 pc of the root, streaming is 7 km/s median and 42 km/s at the 99th
   percentile, old stars follow each moment's arms (the sector test above),
   and the worker selects every old star a brute-force scan finds (81 k of
   81 k).
@@ -364,10 +376,13 @@ stays >= 0.55 before and falls to 0.09-0.37 after.
   correlations above.
 - `node scripts/capture-galaxy-zoom.mjs <root> <dir>`: volume and
   procedural stars at four zooms and four epochs (`ZOOM_FIELD_TIMING=N`
-  also times N renders of the procedural field alone per frame).
+  also times N renders of the procedural field alone per frame). The
+  `fieldMs` median and `cumulativeWorkerMs` total are recorded separately.
+- `node scripts/smoke-resolved-field-budget.mjs` exercises delayed worker
+  replies, capacity across overlapping epochs and recovery after overflow.
 - `node scripts/benchmark-galaxy-dynamics.mjs <root> <out.json>`
   (`BENCH_MOBILE=1` for the mobile settings): the cost table above.
-- Also run on this change: `smoke:galaxy-model`, `smoke:galaxy-population`,
+- The original differential rotation change also ran `smoke:galaxy-model`, `smoke:galaxy-population`,
   `smoke:brightness`, `smoke:cosmic-era`, `smoke:deep-time`,
   `smoke:deep-stars`, `smoke:determinism`, `smoke:reverse`,
   `smoke:merger-tides`, `smoke:universe`, `smoke:core`, `smoke:epoch`,

@@ -37,6 +37,8 @@ jobs:
           node scripts/smoke-galaxy-continuity.mjs
           npm test
           npm run smoke:galaxy-model
+          npm run smoke:galaxy-dynamics
+          node scripts/smoke-resolved-field-budget.mjs
           npm run smoke:galaxy-population
           npm run smoke:brightness
           npm run smoke:scaleladder

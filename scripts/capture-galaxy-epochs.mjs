@@ -5,6 +5,8 @@
 //   node scripts/capture-galaxy-epochs.mjs <repo root> <out dir>
 // EPOCH_SERIES=0 skips the dense series; EPOCH_SIZE=WxH sets the frame;
 // EPOCH_LIST=-30,0,30 and EPOCH_VIEWS=face,tilt narrow the matrix.
+// EPOCH_VIEWS=face-aligned removes the dominant generation's entire rigid
+// rotation, including its seeded offset. Compare at generation peaks.
 // Output: PNGs, report.json with per-frame statistics and a 96x96 luminance
 // thumbnail per frame (for the correlation analysis in
 // scripts/analyze-galaxy-epochs.mjs).
@@ -12,6 +14,7 @@ import { chromium } from 'playwright';
 import { createServer } from 'vite';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
 
 const root = resolve(process.argv[2] || '.'), out = resolve(process.argv[3] || 'evidence/epochs');
@@ -36,6 +39,13 @@ const VIEWS = {
 const EPOCHS_MYR = process.env.EPOCH_LIST ? process.env.EPOCH_LIST.split(',').map(Number)
     : [-500, -120, -30, 0, 10, 30, 60, 120, 250, 500, 1000, 3000];
 const VIEW_NAMES = process.env.EPOCH_VIEWS ? process.env.EPOCH_VIEWS.split(',') : Object.keys(VIEWS);
+if (VIEW_NAMES.includes('face-aligned')) {
+    const { generationState } = await import(pathToFileURL(resolve(root, 'src/universe/galaxyDynamics.js')));
+    VIEWS['face-aligned'] = { ...VIEWS.face, angle(tMyr) {
+        const [a, b] = generationState(tMyr * MYR_S).gens;
+        return (a.w >= b.w ? a : b).base;
+    } };
+}
 const SERIES = { view: 'face-corot', from: 0, to: 600, step: 10 };
 
 const server = await createServer({ root, logLevel: 'error', server: { host: '127.0.0.1', port: 0, hmr: false }, plugins: [{
@@ -114,11 +124,11 @@ try {
     }
     async function shot(name, viewName, tMyr) {
         const base = VIEWS[viewName];
-        const view = { ...base };
-        if (base.corot) {
+        const { angle, ...view } = base;
+        if (base.corot || angle) {
             // camera turned with the spiral pattern: a rigidly rotating
             // picture is frozen in this view
-            const a = OMEGA_P * tMyr, c = Math.cos(a), s = Math.sin(a);
+            const a = angle ? angle(tMyr) : OMEGA_P * tMyr, c = Math.cos(a), s = Math.sin(a);
             const rot = p => [c * p[0] - s * p[1], s * p[0] + c * p[1], p[2]];
             view.pos = rot(base.pos); view.target = rot(base.target); view.up = rot(base.up);
         }
