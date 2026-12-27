@@ -487,19 +487,37 @@ export function initGalaxyPopulation(parent, { seed, options } = {}) {
     beginGalaxyCatalog();
     try {
         state.worker = new Worker(new URL("../workers/galaxyPopulationWorker.js", import.meta.url), { type: "module" });
-        state.worker.onmessage = e => onBuilt(e.data);
-        state.worker.onerror = err => { state.error = String(err?.message || err); state.building = false; failGalaxyCatalog(); console.warn("galaxy population worker failed:", state.error); };
+        state.worker.onmessage = e => {
+            try { onBuilt(e.data); }
+            catch (err) { failBuild(err); }
+        };
+        state.worker.onerror = failBuild;
+        state.worker.onmessageerror = () => failBuild(new Error("Unreadable galaxy population"));
         state.worker.postMessage(msg);
     } catch (err) {
-        state.error = String(err?.message || err);
-        state.building = false;
-        failGalaxyCatalog();
+        failBuild(err);
     }
+}
+
+function failBuild(err) {
+    state.building = false;
+    state.error = String(err?.message || err);
+    failGalaxyCatalog();
+    state.worker?.terminate();
+    state.worker = null;
+    for (const mesh of state.chunks) {
+        state.group.remove(mesh);
+        mesh.geometry.dispose();
+        mesh.material.dispose();
+    }
+    state.chunks.length = 0;
+    state.catalog = state.lg = null;
+    console.warn("galaxy population worker failed:", state.error);
 }
 
 function onBuilt(m) {
     state.building = false;
-    if (m.type !== "built") { state.error = m.message || "build failed"; failGalaxyCatalog(); console.warn("galaxy population:", state.error); return; }
+    if (m.type !== "built") throw new Error(m.message || "build failed");
     state.catalog = m.catalog;
     for (const c of m.chunks) {
         const mesh = makeChunkMesh(c);

@@ -88,6 +88,7 @@ import {
     setText as setHudText, systemSummary,
 } from "./hud.js";
 import { initInput, setFocus, blackHoleFocusIndex, starFocusIndex } from "./input.js";
+import { cancelPendingLoad } from "./saves.js";
 import { initNavigator, openNavigator } from "./navigator.js";
 import { initLog, noteBody, noteNotable, noteStar, updateRecords as updateDiscoveryRecords } from "./discoveryLog.js";
 import * as cinematic from "./cinematic.js";
@@ -270,6 +271,7 @@ function die(reason, swallowed) {
     showBanner("VEHICLE LOST", reason + " · MET " + fmtMET(G.t) + " · max Earth distance " + fmtKm(G.maxRE) + " · Δv used " + Math.round(G.dvUsed) + " m/s", "R TO REBUILD SHIP");
 }
 function restart() {
+    cancelPendingLoad();
     exitScenarioPlayback();
     cancelTimeJump("restart");
     resetEphem();
@@ -354,9 +356,15 @@ initExplorerUI({flyTo: flyFocus, openNavigator, openCatalog: openCatalogSearchLa
 // restored or URL-selected view on the first live frame.
 async function applyStartupCameraState() {
     let restoredCamera = false;
+    let persistCamera = true;
     try {
         const saved = JSON.parse(localStorage.getItem("ap_cam") || "null");
-        if (saved && isFinite(saved.dist) && await resolveCatalogGalaxies(saved)) {
+        if (saved && !(await resolveCatalogGalaxies(saved, 4000))) {
+            // Keep the last successful camera for the next launch if the
+            // catalog is slow or unavailable during this one.
+            persistCamera = false;
+            console.warn("Saved galaxy unavailable. Keeping the previous camera for the next launch.");
+        } else if (saved && isFinite(saved.dist)) {
             restoredCamera = true;
             cam.dist = saved.dist;
             cam.yaw = saved.yaw ?? cam.yaw;
@@ -392,7 +400,7 @@ async function applyStartupCameraState() {
     if (q.get("warp")) setWarp(+q.get("warp"), "startup");
     if (q.get("focus")) {
         const f = q.get("focus");
-        if (await resolveCatalogGalaxies({ focus: f })) G.focus = /^\d+$/.test(f) ? +f : f;
+        if (await resolveCatalogGalaxies({ focus: f }, 4000)) G.focus = /^\d+$/.test(f) ? +f : f;
     }
     if (q.get("dist")) cam.dist = +q.get("dist");
     if (q.get("yaw")) cam.yaw = +q.get("yaw");
@@ -408,6 +416,7 @@ async function applyStartupCameraState() {
             dead: G.dead, bhRE: bhD, bhN: BH.n,
         });
     }, 400);
+    return persistCamera;
 }
 
 function installCameraPersistence() {
@@ -529,8 +538,8 @@ pushTrail(true);
 const predictionInitT0 = perfStart();
 computePrediction();
 perfEnd("startup.computePrediction", predictionInitT0);
-await applyStartupCameraState();
-installCameraPersistence();
+const persistCamera = await applyStartupCameraState();
+if (persistCamera) installCameraPersistence();
 
 async function warmRendererStartup() {
     const t0 = PERF.enabled ? performance.now() : 0;

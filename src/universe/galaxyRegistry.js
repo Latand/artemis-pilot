@@ -15,17 +15,33 @@ export const GALAXIES = Object.freeze([
 
 // Descriptors are lazy, bounded and independent of the GPU mesh lifetime.
 // Only the catalog gid is persistent. Chunk/row slots may change on repacking.
-let population = null, revision = 0, pending, settle;
+let population = null, revision = 0, building = false;
+const waiters = new Set();
 const descriptors = new Map();
 export function galaxyCatalogRevision() { return revision; }
 export function beginGalaxyCatalog() {
-    pending = new Promise(resolve => { settle = resolve; });
+    if (building) failGalaxyCatalog();
+    building = true;
 }
-export function galaxyCatalogReady() { return pending ?? Promise.resolve(!!population); }
-export function failGalaxyCatalog() {
-    settle?.(false);
-    pending = settle = undefined;
+// Each caller owns its deadline. A slow build may still publish after a
+// camera fell back, and the navigator can keep waiting for that same build.
+export function galaxyCatalogReady(timeoutMs) {
+    if (!building) return Promise.resolve(!!population);
+    return new Promise(resolve => {
+        const finish = ready => {
+            clearTimeout(timer);
+            waiters.delete(finish);
+            resolve(ready);
+        };
+        const timer = timeoutMs === undefined ? undefined : setTimeout(finish, timeoutMs, false);
+        waiters.add(finish);
+    });
 }
+function settleCatalog(ready) {
+    building = false;
+    for (const finish of waiters) finish(ready);
+}
+export function failGalaxyCatalog() { settleCatalog(false); }
 export function publishGalaxyCatalog(catalog, chunks, localGroup) {
     const lg = chunks.find(c => c.lg);
     const m31Gid = localGroup.m31 < 0 ? -1 : lg.gid[localGroup.m31];
@@ -36,8 +52,7 @@ export function publishGalaxyCatalog(catalog, chunks, localGroup) {
         base: localGroup.base, rides: localGroup.rides, m31Base: localGroup.m31Base };
     descriptors.clear();
     revision++;
-    settle?.(true);
-    pending = settle = undefined;
+    settleCatalog(true);
 }
 
 export function galaxyIdForRow(gid) {
