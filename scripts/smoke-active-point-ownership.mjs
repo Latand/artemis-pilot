@@ -23,6 +23,7 @@ const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(), heldRow
 const dependencies = {
     THREE, K, ACTIVE_STARS: A.ACTIVE_STARS,
     activeStarsTime: A.activeStarsTime, activeStarSetRevision: A.activeStarSetRevision,
+    activeStarsExactTime: A.activeStarsExactTime,
     activeForeignStarsStamp: A.activeForeignStarsStamp,
     getExploredHost: E.getExploredHost, scene, camera,
     holdCatalogRow: (row, held) => held ? heldRows.add(row) : heldRows.delete(row),
@@ -90,6 +91,25 @@ for (const route of ['retained', 'returned', 'restored']) {
 // including an intervention restored while the coordinate clock is paused.
 const { galaxyWorldKm } = await import('../src/universe/galaxyRegistry.js');
 const { syncGalacticFrame } = await import('../src/universe/galacticClock.js');
+// A close stationary observer can resolve the sub-bucket motion of both
+// components. Only positions should upload again, never photometry.
+A.refreshActiveStars(0, 0, 0, 'free', 0);
+const pair = A.ACTIVE_STARS.find(s => s.companionOf && s.periodDays < 365250);
+const primary = A.activeStarById(pair.companionOf);
+camera.position.set(primary.x * K, primary.z * K, -primary.y * K);
+pool.sync();
+const attr = pool.mesh().geometry.attributes;
+const photometryVersion = attr.absMag.version, positionsVersion = attr.position.version;
+syncGalacticFrame(1e8); pool.sync();
+assert(attr.position.version > positionsVersion && attr.absMag.version === photometryVersion,
+    'Binary motion refreshes just positions for a stationary observer');
+for (const star of [primary, pair]) {
+    const i = pointStars().indexOf(star) * 3;
+    assert.deepEqual(Array.from(attr.position.array.slice(i, i + 3)),
+        [(star.x - camera.position.x/K)*K, (star.z - camera.position.y/K)*K, -(star.y + camera.position.z/K)*K].map(Math.fround));
+}
+console.log('Generated binary: exact orbit phase and stationary-camera position publication');
+
 const J = await import('../src/universe/universeJournal.js');
 E.restoreExploredSystem(null,'free');
 const world=galaxyWorldKm('m31',[10000,0,0],0);
