@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { AU_KM, MU_S, PC_KM, SEC_YEAR, STARS } from '../src/constants.js';
+import { readFileSync } from 'node:fs';
+import { publishRiverSourcePositions } from '../src/riverSourceCache.js';
+import { AU_KM, K, LY_KM, MU_S, PC_KM, SEC_YEAR, STARS } from '../src/constants.js';
 import { catalogEvalTime, catalogMotionFor, catalogPositionAt } from '../src/universe/catalogMotion.js';
 import { createStellarGravity } from '../src/universe/stellarGravity.js';
 import { syncGalacticFrame } from '../src/universe/galacticClock.js';
@@ -95,5 +97,23 @@ for (const t of [t1, -t1, 1e6 * SEC_YEAR, t1]) {
     assert(active.GRAVITY_STARS.includes(focus), 'Resolved companion is a live gravity source');
     assert.deepEqual(xyz(focus), xyz(active.proceduralStarById(companion.id, t)));
     if (t === t1) assert.deepEqual(xyz(focus), sibling, 'Pinned orbit returns to the same exact phase');
+}
+// Exercise the live orbit independently of the frozen renderer diagnostic.
+const fixture = JSON.parse(readFileSync(new URL('./fixtures/river-radiance-proxima.json', import.meta.url)));
+const proxima = named('PROXIMA');
+for (const advance of [0, 1e6 * SEC_YEAR / 60]) {
+    active.refreshActiveStars(0, 0, 0, 'star:0', fixture.time, advance);
+    const source = active.ACTIVE_STARS.find(s => s.name === proxima.name);
+    assert.equal(source, proxima);
+    assert(active.GRAVITY_STARS.includes(source));
+    assert.equal(source._posSimT, fixture.activeTime);
+    const target = { x: proxima.x * K, y: proxima.z * K, z: -proxima.y * K };
+    const flow = { starX: [], starY: [], starZ: [], starC: [source.flowC] };
+    const body = { set(x, y, z) { this.residual = [x, y, z]; } };
+    publishRiverSourcePositions([source], 1, K, flow, [body], 0, target);
+    assert.deepEqual(body.residual, [0, 0, 0]);
+    const archived = fixture.sources.find(s => s.name === source.name);
+    assert(norm(minus(xyz(source), xyz(archived))) > fixture.distLy * LY_KM,
+        'The historical renderer pose would miss the live camera target');
 }
 console.log('Stellar gravity: mutual deflection, signed seek replay, resolved orbits and pinned source identity passed');

@@ -33,6 +33,25 @@ export function adaptCurrentRiver(kind, source, options = {}) {
   const query = `/?quality=${profile.qualityMode}&${profile.particleWidth ? `np=${profile.particleWidth}&` : ''}`;
   once('/?'+(kind === 'foreign' ? 'tier1=0' : 'focus=sun'), query+(kind === 'foreign' ? 'tier1=0' : 'focus=sun'), 'explicit fixture mode and particle capacity');
   if (kind === 'radiance') {
+    if (profile.suite === 'transient') {
+      // setSimTime only changes the clocks. Publish the new orbit before the
+      // archived renderer pose is installed, otherwise the first frame moves
+      // the focused star while the injected river sources stay at the old pose.
+      const installPose = "if (suite === 'transient') for (const record of fixture.curated)";
+      once(installPose, `if (suite === 'transient') {
+              const { syncGalacticFrame } = await import('/src/universe/galacticClock.js');
+              syncGalacticFrame(fixture.time);
+            }
+            ${installPose}`, 'publish the stellar epoch before installing the archived Proxima pose');
+      const readFrame = 'const state = window.__radianceRead(), gl = q.s.renderer.getContext();';
+      once(readFrame, `${readFrame}
+            if (q.subject === 'proxima') {
+              const host = window.__radianceFixture.sources.find(s => s.name === q.selectedName);
+              const star = q.c.STARS[0];
+              if (star.name !== host.name || star.x !== host.x || star.y !== host.y || star.z !== host.z)
+                throw new Error('Focused star drifted from the archived river source');
+            }`, 'require the focused star and frozen source to agree on every transient frame');
+    }
     if (profile.qualityMode === 'low') {
       once('Production device quality at DPR1 and full texture counts;', 'Current mobile staged High/Low cadence at DPR1 with np=96 (9,216 texels);', 'accurate staged lifecycle scope');
       once(': full production device quality`,', ': full particle capacity and DPR1`,', 'accurate capacity assertion label');
