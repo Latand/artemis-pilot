@@ -189,7 +189,10 @@ const EPOCHS = [-2000, -500, -125, -60, 0, 33, 90, 125, 160, 250, 333, 610, 1000
                 const y = m.structureAt(R * Math.cos(b), R * Math.sin(b), a, s).young;
                 data[i * N + j] = y; mean += y / N;
             }
-            for (let j = 0; j < N; j++) power += (data[i * N + j] -= mean) ** 2;
+            for (let j = 0; j < N; j++) {
+                data[i * N + j] -= mean;
+                power += data[i * N + j] ** 2;
+            }
         }
         return { data, power };
     }
@@ -204,10 +207,19 @@ const EPOCHS = [-2000, -500, -125, -60, 0, 33, 90, 125, 160, 250, 333, 610, 1000
         }
         return best;
     }
-    const today = peak(0);
-    const scores = [-40, -12, -2, -1, 1, 2, 4, 12, 40].map(k => bestRotation(today, peak(k)));
+    const today = peak(0), scores = [], adjacent = [];
+    let previous;
+    for (let k = -40; k <= 40; k++) {
+        const current = k === 0 ? today : peak(k);
+        if (k !== 0) scores.push(bestRotation(today, current));
+        if (previous) adjacent.push(bestRotation(previous, current));
+        previous = current;
+    }
     check(Math.max(...scores) < 0.8,
-        `spiral peaks differ even after the best rigid rotation (correlations ${scores.map(v => v.toFixed(3)).join(", ")})`);
+        `80 spiral peaks differ from today after the best rigid rotation (correlations ${Math.min(...scores).toFixed(3)} to ${Math.max(...scores).toFixed(3)})`);
+    const mean = adjacent.reduce((sum, v) => sum + v, 0) / adjacent.length;
+    check(mean < 0.8 && Math.max(...adjacent) < 0.98,
+        `successive generations also vary (mean correlation ${mean.toFixed(3)}, maximum ${Math.max(...adjacent).toFixed(3)})`);
 }
 
 // Peaks, handovers and the tiny interval just before a peak when the
@@ -295,15 +307,13 @@ const EPOCHS = [-2000, -500, -125, -60, 0, 33, 90, 125, 160, 250, 333, 610, 1000
     check(nO > 1000, `old thin-disk stars carry their crowding label (${nO})`);
 }
 
-// 8. The drawn stars follow the arms of THEIR time: a camera 1.5 kpc above
-// the Sun at +-50 Myr; the young stars it resolves (moved along their
-// orbits, thinned by the arms where they are) sit where that epoch's young
-// arms are, not where the arms were 120 Myr apart or where they would be in
-// a rigidly rotating disk.
+// 8. Resolve young stars 1.5 kpc above the Sun at several generation peaks
+// and a gas handover. Check their thinning directly against the volume's
+// modulation at each candidate's orbital position.
 {
     const { solarGalacticStateAt } = await import("../src/universe/solarOrbit.js");
     const { LF_NU } = await import("../src/universe/resolvedLF.js");
-    for (const tMyr of [50, -50]) {
+    for (const tMyr of [50, -50, -500, 125, 250, 1000]) {
         const sun = solarGalacticStateAt(tMyr * MYR, {});
         const cam = [sun.x, sun.y, 1500];
         const es = dyn.epochState(tMyr * MYR, { epochs: [{}, {}] });
@@ -312,6 +322,7 @@ const EPOCHS = [-2000, -500, -125, -60, 0, 33, 90, 125, 160, 250, 333, 610, 1000
         const rigid = { spiral: dyn.OMEGA_P * tMyr, bar: 0 };
         const cache = rf.createFieldCache(8e6), st = {};
         let n = 0, sumNow = 0, sumOff = 0, sumRigid = 0, pool = 0, poolNow = 0;
+        let expected = 0, expectedSum = 0, countVar = 0, sumVar = 0;
         for (const ep of es.epochs) {
             if (!(ep.w > 0)) continue;
             const ctx = rf.epochContext(ep.e);
@@ -325,6 +336,12 @@ const EPOCHS = [-2000, -500, -125, -60, 0, 33, 90, 125, 160, 250, 333, 610, 1000
                     const a = ctx.phi + dyn.omegaRadMyr(Math.hypot(qx, qy)) * ep.tau;
                     const x = Math.cos(a) * qx - Math.sin(a) * qy, y = Math.sin(a) * qx + Math.cos(a) * qy;
                     const now = m.structureAt(x, y, aNow, st).young;
+                    // The independent uniform threshold is distributed on
+                    // [0,B]. Conditional on the pool, each candidate has
+                    // probability p of landing in the statistical sample.
+                    const p = Math.min(1, now / rf.poolModBound(ctx, qx, qy)[0]);
+                    expected += p; expectedSum += p * now;
+                    countVar += p * (1 - p); sumVar += p * (1 - p) * now * now;
                     pool++; poolNow += now;
                     if (now <= thr) continue;
                     n++; sumNow += now;
@@ -334,7 +351,13 @@ const EPOCHS = [-2000, -500, -125, -60, 0, 33, 90, 125, 160, 250, 333, 610, 1000
             }
         }
         const mNow = sumNow / n, mOff = sumOff / n, mRigid = sumRigid / n, mPool = poolNow / pool;
-        check(n > 2000 && mNow > 1.4 * mOff && mNow > 1.1 * mRigid,
+        check(Math.abs(n - expected) < 5 * Math.sqrt(countVar) && Math.abs(sumNow - expectedSum) < 5 * Math.sqrt(sumVar),
+            `${tMyr} Myr: young-star count ${n} vs ${expected.toFixed(0)} expected, mean modulation ${mNow.toFixed(3)} vs ${(expectedSum / expected).toFixed(3)} expected`);
+        // At a handover the map 120 Myr later still contains one of the
+        // two generations. Scale the 40% contrast check by the dominant
+        // weight (100% at the original +/-50 Myr fixtures, 50% at +125).
+        const dominant = Math.max(...aNow.dyn.gens.map(g => g.wGas));
+        check(n > 2000 && mNow > (1 + 0.4 * dominant) * mOff && mNow > 1.1 * mRigid,
             `${tMyr} Myr: ${n} resolved young stars sit in that epoch's young arms (mean modulation ${mNow.toFixed(2)}; ${mOff.toFixed(2)} in the arms 120 Myr later, ${mRigid.toFixed(2)} in a rigidly rotated disk; ${mPool.toFixed(2)} over the pool before thinning)`);
     }
 }
