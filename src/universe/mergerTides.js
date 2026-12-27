@@ -25,9 +25,9 @@
 //
 // What it leaves out: disk self-gravity (no bars, arms or collective disk
 // response), the hosts' own deformation and the exchange of orbital energy
-// with the particles (the hosts' orbit is prescribed), gas and star
-// formation. The remnant is therefore the phase-mixed debris of the two
-// disks in the merged potential, not a self-consistent elliptical; the
+// with the particles (the hosts' orbit is prescribed) and hydrodynamics.
+// galaxyEncounter.js attaches a separate gas and young-light proxy.
+// The remnant is the phase-mixed debris of two disks. The
 // bulges stay with the smooth models (galaxyVolume.js, the Andromeda
 // sprite). These are the standard limits of restricted N-body.
 //
@@ -41,6 +41,7 @@
 // Pure module, deterministic. Output frame: world axes (heliocentric ecliptic
 // J2000 orientation), kiloparsecs, origin at the Milky Way's centre.
 
+import { createEncounterGas, GAS } from "./galaxyEncounter.js";
 import { galacticToWorld, raDecToWorldUnitInto } from "./coords.js";
 import { andromedaOffsetMpc, MERGER, MERGER_MW_FRAC } from "./localGroupOrbit.js";
 
@@ -173,6 +174,7 @@ export function simulateMergerTides(opts = {}) {
     const x = new Float64Array(N * 3), v = new Float64Array(N * 3), acc = new Float64Array(N * 3);
     const R0 = new Float32Array(N), z0 = new Float32Array(N), zTol = new Float32Array(N);
     const bin = new Uint8Array(N);
+    const gasFraction = new Float32Array(N);
 
     // host positions / velocities at the start
     const t0 = TIDES.tStartGyr;
@@ -213,6 +215,9 @@ export function simulateMergerTides(opts = {}) {
             x[p * 3 + i] = H.c[i] + R * er + z * F.n[i];
             v[p * 3 + i] = H.v[i] + vc * et + sig * gauss(rng);
         }
+        // Prefer thin, initially gas-rich orbits. Keep the original random
+        // stream and all the stellar trajectories exactly as they were.
+        gasFraction[p] = Math.exp(-Math.abs(z) / (g === 0 ? .5 : .8));
         R0[p] = R; z0[p] = Math.abs(z); zTol[p] = TIDES.tolZKpc + 2 * hz;
         if (g === 0) { let b = 0; while (b < edges.length && R >= edges[b]) b++; bin[p] = b; }
     }
@@ -222,6 +227,7 @@ export function simulateMergerTides(opts = {}) {
 
     const times = keyTimes();
     const nk = times.length;
+    const gas = createEncounterGas(N1, N1, times);
     const pos = new Int16Array(nk * N * 3);
     const scale = new Float32Array(nk);
     const wq = new Uint8Array(nk * N), sq = new Uint8Array(nk * N);
@@ -277,6 +283,7 @@ export function simulateMergerTides(opts = {}) {
             wq[k * N + p] = Math.round(w[p] * 255);
         }
         smoothingLengths(x, w, N, sq, k * N);
+        if (!opts.isolated) gas.record(k, x, gasFraction);
         // keep factors
         const lost = new Float64Array(MW_BIN_COUNT);
         let lostMW = 0, lostM31 = 0;
@@ -306,6 +313,7 @@ export function simulateMergerTides(opts = {}) {
 
     return {
         n: N, nMW: N1, nM31: N1, times, pos, scale, w: wq, sigma: sq,
+        young: gas.young, extraLight: gas.extraLight,
         keepMW, keepMWTotal, keepM31, binEdgesKpc: Float32Array.from(edges),
         frames, hosts: { aMW, aM31 },
         ...(opts.debug ? { debug: { x, v, cMW, cM31, gmMW, gmM31 } } : {}),
@@ -397,9 +405,12 @@ export function keepAtRadius(bins, edges, R) {
 // Interpolated particle state for one galaxy's particles [p0, p1) at time t:
 // positions (kpc, MW-centred world axes) into pos[p*3..], weight and sigma
 // into ws[p*2], ws[p*2+1]. Returns false before the first keyframe.
-export function sampleParticles(model, tGyr, p0, p1, pos, ws) {
+// Optional `young` receives the extra luminosity per unit original disk
+// light on each orbit. The return value stays independent of gas activity.
+export function sampleParticles(model, tGyr, p0, p1, pos, ws, young) {
     const b = keyBracket(model, tGyr, _kb);
     if (!b) {
+        if (young) young.fill(0, p0, p1);
         for (let p = p0; p < p1; p++) { ws[p * 2] = 0; ws[p * 2 + 1] = SIG_MIN; }
         return false;
     }
@@ -415,6 +426,15 @@ export function sampleParticles(model, tGyr, p0, p1, pos, ws) {
         pos[i + 2] = A[o0 + i + 2] * s0 * g + A[o1 + i + 2] * s1 * f;
         ws[p * 2] = (W[q0 + p] * g + W[q1 + p] * f) / 255;
         ws[p * 2 + 1] = decodeSigma(S[q0 + p] * g + S[q1 + p] * f);
+        if (young) young[p] = (model.young[q0 + p] * g + model.young[q1 + p] * f) * (GAS.maxExtraLight / 255);
     }
     return true;
+}
+
+// Same bracketing and weights as sampleParticles, including at the ends.
+export function encounterLightAt(model, tGyr, galaxyIndex) {
+    const b = keyBracket(model, tGyr, _kb);
+    if (!b) return 0;
+    const i = 2 * b.k + galaxyIndex;
+    return model.extraLight[i] * (1 - b.f) + model.extraLight[i + 2] * b.f;
 }

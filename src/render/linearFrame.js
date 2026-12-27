@@ -9,10 +9,16 @@ export const linearFrame = { requested: false, renders: 0, width: 0, height: 0, 
 let target = null, output = null, outputCamera = null;
 const viewport = new THREE.Vector4(), scissor = new THREE.Vector4();
 
+// Devices without renderable half floats skip the outer HDR frame.
+// The bounded tidal compositor can still accumulate in RGBA8.
+export function tidalFloatTargets(renderer) {
+    return renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float');
+}
+
 export function renderLinearFrame(renderer, draw) {
     // The composer/lensing paths already own their target. They must not
     // receive another display transform. XR keeps its per-eye renderer.
-    if (!linearFrame.requested || renderer.getRenderTarget() || renderer.xr.isPresenting) return false;
+    if (!linearFrame.requested || renderer.getRenderTarget() || renderer.xr.isPresenting || !tidalFloatTargets(renderer)) return false;
     renderer.getCurrentViewport(viewport);
     const gl = renderer.getContext();
     if (!readRenderScissor(renderer, scissor)) return true;

@@ -1,5 +1,7 @@
 # External galaxies: continuous close-view detail
 
+See [Galaxy encounters](../galaxy-encounters.md) for the subsequent changes to stellar tracers, dust, tidal debris and triggered star formation.
+
 ## Report and diagnosis
 
 The supplied image shows Andromeda as a large smooth spiral inside a sharply

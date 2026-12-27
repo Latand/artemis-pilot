@@ -76,7 +76,8 @@ uniform vec3 uCamRel;
 uniform mat3 uWorldToView;
 uniform sampler2D uLightCone;
 uniform float uChiMax, uAObs, uMpcScene, uFarClamp, uPxScale, uGainExposure, uMwKeep, uMergeMorph, uCull;
-uniform float uMwDiskKeep, uM31DiskKeep;
+uniform float uMwDiskKeep, uM31DiskKeep, uDebrisMix;
+uniform vec2 uPairGas;
 uniform vec2 uViewport;
 uniform float uMaxPointPx, uDpr;
 uniform float uLnAObs, uMwLum;
@@ -125,7 +126,7 @@ void offscreen() {
     vCenterH=vec3(0.0,0.0,-1.0); vAxisV=vec3(0.0,0.0,1.0); vBasisV=vec3(1.0,0.0,0.0);
     vPhysical=vec4(1.0); vFacePeak=vec2(0.0); vNdc=vec2(2.0); vRayProjection=vec4(1.0,1.0,0.0,0.0);
 #endif
-    vMorph = vec4(0.0); vDiskFrame = vec3(1.0, 0.0, 1.0);
+    vProfile = vec2(1.0,0.0); vMorph = vec4(0.0); vDiskFrame = vec3(1.0, 0.0, 1.0);
     vAB = vec4(1.0); vW = vec2(0.0); vColor = vec3(0.0); vLane = 0.0; vExt = 1.0;
 #ifdef GAL_POINTS
     vRot = vec2(1.0, 0.0); vHalf = 0.0; gl_PointSize = 0.0;
@@ -137,6 +138,11 @@ void main() {
     float flagMerge = step(99.0, T);
     T -= 100.0 * floor((T + 5.5) / 100.0);
     float keep = mix(1.0, uMwKeep, flagMw);
+    float retained = flagMerge > .5 ? mix(uM31DiskKeep, uMwDiskKeep, flagMw) : 1.0;
+    float stripped = 1.0-retained;
+    // Fold point-sized debris and young light back into the same host.
+    // A pair fully resolved in the tidal pass has no extra sprite light.
+    float extra = flagMerge * mix(uPairGas.y, uPairGas.x, flagMw) * (1.0-uDebrisMix);
     if (keep <= 0.001) { offscreen(); return; }
     // --- light cone: comoving separation to the unit centre -> emission epoch
     vec3 rel = aUnit - uCamRel;
@@ -161,7 +167,7 @@ void main() {
         float L0 = pow(10.0, -0.4 * (aPhot.x - 4.83)) * evo.x;
         float r0 = ratio * ratio;
         float boost = uBeta > 0.0 ? 64.0 : 1.0;
-        if (L0 / (12.566370614 * dPc0 * dPc0) * uPxScale * uPxScale * r0 * r0 * uGainExposure * keep * boost / 3.5343 < uCull) { offscreen(); return; }
+        if (L0 / (12.566370614 * dPc0 * dPc0) * uPxScale * uPxScale * r0 * r0 * uGainExposure * keep * (1.0 + extra) * boost / 3.5343 < uCull) { offscreen(); return; }
     }
     // relativistic aberration + Doppler for a moving camera (relView.js);
     // applied to the unit direction: |position|^2 overflows float32 past
@@ -177,11 +183,11 @@ void main() {
     if (-dirV.z<=0.0) { offscreen(); return; }
 #endif
     // --- shape: oblate body, symmetry axis n, intrinsic axis ratio q0
-    // (the merging pair keeps its own shapes: the disk light the tide pulls
-    // out is drawn as debris by render/mergerTidesRender.js and leaves the
-    // sprite through uMwDiskKeep / uM31DiskKeep; uMergeMorph only reddens)
+    // Loss of initially circular orbits is a heating proxy. Thicken
+    // the surviving light and compact its radial envelope outside-in.
+    // Keep the bulge and the original disk coordinates for arms/dust.
     float morph = uMergeMorph * flagMerge;
-    float q0 = aShape.w;
+    float q0 = mix(aShape.w, .72, stripped);
     float bulge = aPhot.w;
     vec3 n = normalize(uWorldToView * aShape.xyz);
     vec3 l = dirV;
@@ -198,12 +204,14 @@ void main() {
     float spheroid = step(0.985, bulge);
     // spirals: disk (h) + bulge (exp. scale 0.12 h, rounder); spheroids: core
     // (0.1 Re) + envelope (0.7 Re), a two-exponential de Vaucouleurs stand-in.
-    float a1 = mix(h, 0.7 * h, spheroid) * pxPerKpc;
+    float radialScale = mix(1.0,.7,spheroid) * mix(1.0, sqrt(max(.2,retained)), uDebrisMix);
+    float a1 = h * radialScale * pxPerKpc;
+    vProfile = vec2(radialScale, (flagMerge-flagMw) * 10.0 / h);
     float a2 = mix(0.12 * h, 0.1 * h, spheroid) * pxPerKpc;
     float q2 = mix(max(q, 0.65), q, spheroid);
     float w1 = mix(1.0 - bulge, 0.65, spheroid);
     float w2 = mix(bulge, 0.35, spheroid);
-    float diskKeep = flagMerge > 0.5 ? mix(uM31DiskKeep, uMwDiskKeep, flagMw) : 1.0;
+    float diskKeep = 1.0 - stripped * uDebrisMix + extra;
     float lumKeep = w1 * diskKeep + w2;
     if (lumKeep <= 1e-6) { offscreen(); return; }
     w1 *= diskKeep / lumKeep; w2 /= lumKeep;
@@ -299,15 +307,16 @@ void main() {
     vBasisV=uWorldToView*e1w;
 #endif
     vDiskFrame = vec3(dot(maj, uWorldToView * e1w), dot(maj, uWorldToView * e2w), dot(n, l));
-    vMorph = vec4(aSeed, T, smoothstep(2.0, 9.0, a1 * q) * (1.0 - flagMw), morph);
+    vMorph = vec4(aSeed, T, smoothstep(2.0, 9.0, a1 * q) * (1.0 - flagMw), stripped);
     vAB = vec4(A1, B1, A2, B2);
     vExt = rVis;
     vW = vec2(p1, p2);
     float zfac = 1.0 / max(ratio, 1e-6) / max(dopplerD, 1e-3);
     vColor = bvColor(mix(aPhot.y + evo.y, 0.95, morph), zfac);
+    if (extra > 0.0) vColor = mix(vColor, bvColor(-.2,zfac), w1 * extra / diskKeep);
     // edge-on spiral dust lane, only once the minor axis is resolved
     float spiral = step(0.5, T) * (1.0 - step(8.5, T)) * (1.0 - spheroid);
-    vLane = spiral * 0.75 * smoothstep(0.75, 0.97, si) * smoothstep(1.5, 4.0, a1 * q);
+    vLane = spiral * retained * 0.75 * smoothstep(0.75, 0.97, si) * smoothstep(1.5, 4.0, a1 * q);
 }`;
 
 const FRAG = /* glsl */`
@@ -331,7 +340,8 @@ ${RESOLVED_GLSL}
 void main() {
 #ifdef GAL_POINTS
     vec2 qp = (gl_PointCoord - 0.5) * vec2(2.0, -2.0) * vHalf;   // px, y up
-    vec2 vPx=vec2(dot(qp,vRot),dot(qp,vec2(-vRot.y,vRot.x)));
+    // Same handedness as mnr = cross(l,maj) on the quad path (l faces -Z).
+    vec2 vPx=vec2(dot(qp,vRot),dot(qp,vec2(vRot.y,-vRot.x)));
 #else
     vec3 ray=normalize(vec3((vNdc+vRayProjection.zw)/vRayProjection.xy,-1.0));
     vec3 l=normalize(vCenterH),n=normalize(vAxisV);
@@ -408,6 +418,8 @@ function makeShared() {
         uMergeMorph: { value: 0 },
         uMwDiskKeep: { value: 1 },
         uM31DiskKeep: { value: 1 },
+        uDebrisMix: { value: 0 },
+        uPairGas: { value: new THREE.Vector2() },
         uCull: { value: CULL },
         uStretch: { value: 0 },
         uViewport: { value: new THREE.Vector2(1280, 800) },

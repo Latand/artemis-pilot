@@ -62,7 +62,7 @@ import { initRiver, updateRiver, updateShells, river, warmRiverCompute, resetRiv
 import { initCosmicLayer, updateCosmicLayer, cycleCosmicScale, mergerDebugState, mergerDisruptFractionAt, andromedaOffsetMpc } from "./cosmic.js";
 import { initGalaxyPopulation, updateGalaxyPopulation, galaxyPopulationStatus, galaxySharedUniforms, mergerParticipants, pickGalaxy } from "./render/galaxyPopulationRender.js";
 import { initMergerTides, startMergerTides, updateMergerTides, mergerKeepAt, mergerTidesStatus } from "./render/mergerTidesRender.js";
-import { MW_LIGHT, MW_DISK_OF_TOTAL, TIDES, keepAtRadius } from "./universe/mergerTides.js";
+import { MW_DISK_OF_TOTAL, TIDES, keepAtRadius } from "./universe/mergerTides.js";
 import { stellarExposure } from "./render/stellarAppearance.js";
 import { galacticCenterScene } from "./universe/starfield.js";
 import { evolutionAt, mergerLuminosity } from "./universe/galaxyEvolution.js";
@@ -2349,29 +2349,29 @@ function frameStep() {
     // run, a uniform ramp stands in.
     const tides = mergerKeepAt(tMwRet / GYR_S, tM31Ret / GYR_S);
     updateGalaxyVolume(camera, G.t, era, tides ? tides.mwBins : mergeFrac, 1 - mwSprite, mwEvo.passive, advanced);
-    updateCosmicLayer();
+    updateCosmicLayer(tidesPhot ? mwSprite : 0, tides?.mwTotal);
     if (cosmicView) updateHoleBeacons(camera);
     // one exposure for stars and diffuse light: lowered where the Galaxy's
     // own light would clip (render/galaxyVolume.js, METER_TARGET)
     stellarExposure.value = Math.min(stellarExposure.value, galaxyVolumeExposureCap());
-    const mwSpriteDisk = MW_LIGHT.halo + MW_DISK_OF_TOTAL;
     updateGalaxyPopulation(camera, {
         tSim: G.t, overview: !!G.cosmicOverview, gcScene, exposure: stellarExposure.value, pxScale: viewportSize.pxScale, viewport: [viewportSize.w, viewportSize.h],
         dpr: renderer.getPixelRatio(), maxPointPx: MAX_POINT_PX,
         mwKeep: mwSprite, mergeMorph: mergeFrac, m31Mpc, mwLum,
-        mwDiskKeep: tides ? (MW_LIGHT.halo + MW_DISK_OF_TOTAL * tides.mwTotal) / mwSpriteDisk : 1 - mergeFrac,
+        mwDiskKeep: tides ? 1 - (1 - tides.mwTotal) * tidesPhot.mwDiskShare : 1 - mergeFrac,
         m31DiskKeep: tides ? tides.m31 : 1 - mergeFrac,
     });
     if (!tidesPhot) {
         const mp = mergerParticipants();
         if (mp) tidesPhot = {
+            // The MW sprite's envelope also contains halo light.
+            mwDiskShare: MW_DISK_OF_TOTAL / (1 - mp.mw.bulge),
             m31HKpc: mp.m31.hKpc,
             mwL: Math.pow(10, -0.4 * (mp.mw.MV - 4.83)) * MW_DISK_OF_TOTAL, mwBV: mp.mw.bv,
             m31L: Math.pow(10, -0.4 * (mp.m31.MV - 4.83)) * (1 - mp.m31.bulge), m31BV: mp.m31.bv,
         };
     }
-    // the debris only exists from ~3.5 Gyr on: simulate it (~2 s in a
-    // worker) once the clock heads that way
+    // The first debris frame is at +3.5 Gyr. Warm the worker in advance.
     if (tidesPhot && G.t > GYR_S) startMergerTides({ m31HKpc: tidesPhot.m31HKpc });
     updateMergerTides(camera, { tMwGyr: tMwRet / GYR_S, tM31Gyr: tM31Ret / GYR_S, gcScene, lum: mwLum, red: mergeFrac, phot: tidesPhot });
     // The Sun's point and evolving photosphere: every view, not only near it.

@@ -118,12 +118,49 @@ vec2 galGaussian(vec3 o, vec3 d, float q, float scale) {
     ${GALAXY_GAUSSIANS.map(([s,w]) => `{ float radial=${w.toFixed(8)}*exp(-0.5*c/${(s*s).toFixed(8)}); float column=radial*0.5*(1.0-galErf(x/${s.toFixed(8)})); light+=column; firstMoment+=(-B/A)*column+radial*${(s/Math.sqrt(2*Math.PI)).toFixed(10)}/root*exp(-x*x/${(s*s).toFixed(8)}); }`).join('\n    ')}
     return vec2(light/(q*scale*root),max(0.0,firstMoment/max(light,1e-30)));
 }
+// Sparse, stratified stellar tracers in the intrinsic 3-D frame. Each cell
+// has a fixed offset in all three axes. Its contribution is its perpendicular
+// distance to the current forward ray, broadened by a pixel PSF. Transfer
+// light out of the local smooth column only when a cell is resolvable.
+float galStarLayer(vec3 o,vec3 d,float plane,float frequency,float salt) {
+    float cosine=abs(d.z);
+    if(cosine<.35) return 1.0;
+    float t=(plane-o.z)/d.z;
+    if(t<=0.0) return 1.0;
+    float pixel=t*frequency/uPxScale;
+    float keep=smoothstep(.35,.68,cosine)*smoothstep(.001,.008,pixel)
+        *(1.0-smoothstep(.065,.18,pixel/cosine));
+    if(keep<=0.0) return 1.0;
+    vec2 p=(o.xy+t*d.xy)*frequency+vec2(53.3,101.9)*vMorph.x+salt;
+    vec2 cell=floor(p);
+    vec2 jitter=vec2(galHash(cell+1.2),galHash(cell+9.3))-.5;
+    float height=(galHash(cell+41.0)-.5)*.10;
+    vec3 delta=vec3(.5+.84*jitter-fract(p),height);
+    vec3 separation=delta-d*dot(d,delta);
+    float sigma=pixel*.62;
+    float peak=cosine/(6.283185307*sigma*sigma);
+    // A few luminous associations amid many faint ones break up a uniform
+    // picket of equally bright samples. This distribution has unit mean.
+    float u=galHash(cell+31.4);
+    float luminosity=.08+4.60*u*u*u*u;
+    float star=peak*exp(-.5*dot(separation,separation)/(sigma*sigma));
+    return mix(1.0,star*luminosity,keep*.085);
+}
+float galStellarField(vec3 o,vec3 d,float q) {
+    float face=galStarLayer(o,d,0.0,13.0,1.7)
+        +galStarLayer(o,d,.21*q,78.0,21.3)
+        +galStarLayer(o,d,0.0,439.0,147.8)-2.0;
+    // The side strata keep their own stars and parallax at low inclinations.
+    float side=galStarLayer(o.yzx,d.yzx,0.0,23.0,62.1)
+        +galStarLayer(o.zxy,d.zxy,0.0,29.0,113.4)-1.0;
+    return face+side-1.0;
+}
 vec3 galResolvedLight(vec3 ray) {
     vec3 n = normalize(vAxisV), e1 = normalize(vBasisV), e2 = cross(n,e1);
     vec3 o = vec3(dot(-vCenterH,e1),dot(-vCenterH,e2),dot(-vCenterH,n));
     vec3 d = vec3(dot(ray,e1),dot(ray,e2),dot(ray,n));
     float q = max(vPhysical.x,.025), q2 = max(vPhysical.y,.1);
-    float s1 = mix(1.0,.7,vPhysical.z), s2 = mix(.12,.1,vPhysical.z);
+    float s1 = vProfile.x, s2 = mix(.12,.1,vPhysical.z);
     vec2 diskSample=galGaussian(o,d,q,s1);
     float disk=diskSample.x,bulge=galGaussian(o,d,q2,s2).x;
     if(vFacePeak.x*disk+vFacePeak.y*bulge<1e-7) return vec3(0.0);
@@ -135,8 +172,10 @@ vec3 galResolvedLight(vec3 ray) {
     // Long, almost in-plane sightlines average substructure over depth.
     // Broaden its footprint rather than cloning the expensive detail shader
     // for several LOS samples (which stalls some browser shader compilers).
-    float materialFootprint=max(footprint/s1,.12*(1.0-smoothstep(.15,.5,inclination)));
-    vec3 structure=galDiskLight(p.xy/s1,materialFootprint,vColor,inclination);
+    float materialFootprint=max(footprint,.12*(1.0-smoothstep(.15,.5,inclination)));
+    vec3 structure=galDiskLight(p.xy,materialFootprint,vColor,inclination);
+    // Tracers share the old light, dust and stripping of their parent.
+    if (vFacePeak.x*disk > 1e-7) structure*=galStellarField(o,d,q);
     // Nearby rays keep a continuous finite-thickness dust band. As in the
     // old display model, this attenuates this galaxy's light only.
     float edge = 1.0-smoothstep(6.0,8.0,length(p/(s1*vec3(1.0,1.0,max(q,.15)))));

@@ -4,6 +4,7 @@ on:
     paths:
       - 'src/**'
       - 'scripts/*external-galax*'
+      - 'scripts/*galaxy-encounters*'
       - 'docs/external-galaxy-detail/**'
       - '.github/workflows/external-galaxy-detail.yml'
   workflow_dispatch:
@@ -38,6 +39,47 @@ jobs:
           node scripts/capture-external-galaxies.mjs --validate
           node scripts/smoke-galaxy-population.mjs
           npm run build
+  encounters:
+    name: Encounter layers / ${{ matrix.device }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [desktop, mobile]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --ignore-scripts
+      - name: Verify orbits, gas, replay and the light budget
+        if: matrix.device == 'desktop'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$BASE_SHA" ]; then
+            export BASE_ROOT="$RUNNER_TEMP/encounter-base"
+            mkdir -p "$BASE_ROOT"
+            git archive "$BASE_SHA" src package.json | tar -xf - -C "$BASE_ROOT"
+          fi
+          FULL=1 node scripts/smoke-galaxy-encounters.mjs
+      - run: npx playwright install --with-deps chromium
+      - name: Capture matched views and test rendering paths
+        env:
+          DEVICE: ${{ matrix.device }}
+        run: node scripts/verify-galaxy-encounters.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: encounters-${{ matrix.device }}
+          path: evidence/encounters/
+          if-no-files-found: error
+          retention-days: 14
   capture:
     name: ${{ matrix.variant }} / ${{ matrix.device }} / ${{ matrix.suite }}
     runs-on: ubuntu-latest
