@@ -679,9 +679,10 @@ vec4 gmMap(vec2 q, float R, float footPc) {
 // of the sampling code.
 vec4 gmMapGen(vec2 pxy, float R, float om, float footPc) {
     float wind = dynWind(om);
+    vec2 shape = dynShape(R);
     vec4 m = vec4(0.0);
     for (int k = 0; k < uGenN; k++) {
-        float a = k == 0 ? uGenA.x + wind * uGenA.y : uGenA.z + wind * uGenA.w;
+        float a = k == 0 ? uGenA.x + wind * uGenA.y + shape.x : uGenA.z + wind * uGenA.w + shape.y;
         vec4 w = k == 0 ? uGenW.zxzz : uGenW.wyww;
         m += w * gmMap(dynRot(pxy, -a), R, footPc);
     }

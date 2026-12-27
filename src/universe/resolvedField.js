@@ -63,7 +63,7 @@ import { MW, mwSample, RESOLVED_MAG_LIMIT, BAR_NORM, cmzRing } from "./galaxyMod
 import { galaxyMaps, MAP_EXTENT_PC } from "./galaxyMaps.js";
 import {
     EPOCH, EPOCH_REACH_MYR, SPIRAL, OMEGA_P, OMEGA_B, MYR_S, omegaRadMyr, windRadMyr, windOfOmega, epochPhi, epochSalt,
-    epochWindowMyr, generationsBetween, generationState, wrapAngle, gasWeight,
+    epochWindowMyr, generationsBetween, generationState, generationAngle, wrapAngle, gasWeight,
 } from "./galaxyDynamics.js";
 import { armTransport, armGens, armLabel, armDelta, armDeltaAt, armLabelField, armLabelOf, isArmLabel } from "./armTransport.js";
 import { completeness } from "./astroConstants.js";
@@ -211,9 +211,10 @@ const _snap = [0, 0, 0];
 
 // --- Pool bounds: the arms' modulation over an epoch ---------------------------
 // A disk star of epoch e at epoch-frame (R, beta) samples generation g's
-// maps at base angle beta - theta_g - W(R) (t_e - t_g) + (1 - f)(Omega(R) -
+// maps at base angle beta - theta_g - B_g(R) - W(R) (t_e - t_g) + (1 - f)(Omega(R) -
 // Omega_p) tau over the epoch, |tau| <= EPOCH_REACH_MYR: an arc of
-// half-width arcHalfWidth(R). Polar tables of the young and old map
+// half-width arcHalfWidth(R). B_g is fixed on each ring, so only the arc's
+// centre changes with the pitch profile. Polar tables of the young and old map
 // modulation, max-pooled over each cell (~24 pc, finer than the maps' 47 pc
 // texels; corners, edges and centre) and dilated by that arc, bound the
 // modulation it can meet: B(x) = max over the epoch's generations. 5%
@@ -290,10 +291,9 @@ function poolTable(tab, R, beta, outside) {
     return tab[i * POOL_NB + j];
 }
 
-// Everything a disk box of epoch e needs: the epoch's frame, salts, and the
-// spiral generations its stars can meet (with their map-frame angle at
-// t_e, theta_g + W(R)(t_e - t_g), split into its two parts, and their
-// largest stellar and gas weights during the epoch).
+// Each disk box needs the epoch frame and salts, plus the phase of every
+// overlapping generation relative to that frame at t_e and the maximum
+// stellar and gas weights it can reach during the epoch.
 const _ctxCache = new Map();
 export function epochContext(e) {
     let c = _ctxCache.get(e);
@@ -307,7 +307,7 @@ export function epochContext(e) {
             // is at the window's point nearest t_k
             const tn = Math.min(Math.max(g.tk, w0), w1), x = (tn - g.tk) / SPIRAL.periodMyr;
             const w = Math.abs(x) >= 1 ? 0 : Math.cos(0.5 * Math.PI * x) ** 2;
-            return { theta: g.theta, dt: tE - g.tk, wMax: w, wGasMax: gasWeight(w) };
+            return { ...g, base: g.theta, tau: tE - g.tk, wMax: w, wGasMax: gasWeight(w) };
         }).filter(g => g.wMax > 0),
         // the bar's angle in the epoch frame at t_e (the Central Molecular Zone)
         bar: wrapAngle(MW.barAngle0 + OMEGA_B * tE - epochPhi(e)),
@@ -332,7 +332,7 @@ export function poolModBound(ctx, x, y, out = _bb) {
     const beta = Math.atan2(y, x), W = windRadMyr(R);
     let by = 0, bo = 0;
     for (const g of ctx.gens) {
-        const b = beta - g.theta - W * g.dt;
+        const b = beta - generationAngle(g, R, W);
         if (g.wGasMax > 0) by += g.wGasMax * poolTable(pool.young, R, b, 0);
         bo += g.wMax * poolTable(pool.old, R, b, POOL_HEADROOM);
     }
@@ -348,10 +348,11 @@ export function oldModAt(ctx, x, y, R = Math.hypot(x, y), beta = Math.atan2(y, x
     if (!m) return 1;
     const G = ctx.GE;
     let o = 0;
-    for (let k = 0; k < 6; k += 3) {
-        if (!(G[k] > 0)) continue;
-        const a = beta + G[k + 1] - W * G[k + 2];
-        o += G[k] * bilinearYO(m, R * Math.cos(a), R * Math.sin(a), _yo)[1];
+    for (let k = 0; k < G.length; k++) {
+        const g = G[k];
+        if (!(g.w > 0)) continue;
+        const a = beta - generationAngle(g, R, W);
+        o += g.w * bilinearYO(m, R * Math.cos(a), R * Math.sin(a), _yo)[1];
     }
     return o;
 }

@@ -153,7 +153,7 @@ const EPOCHS = [-2000, -500, -125, -60, 0, 33, 90, 125, 160, 250, 333, 610, 1000
     const worst = Math.max(...cs) / c0;
     check(worst < 2.2, `arms never wind into strips: dust-lane crossings per radial line ${c0.toFixed(2)} today, at most ${Math.max(...cs).toFixed(2)} at any epoch (x${worst.toFixed(2)})`);
     check(Math.max(...[3170, 9999].map(crossings)) < 2.2 * c0, "winding does not accumulate over Gyr");
-    // generation peaks: arms re-formed elsewhere, not a rotated copy of today
+    // Structure in the mean pattern frame (includes attachment jitter).
     const corr = (t1, t2) => {
         const a1 = m.patternAngles(t1 * MYR, {}), a2 = m.patternAngles(t2 * MYR, {}), s = {}, A = [], B = [];
         // compare in the frame turning at the pattern speed
@@ -171,6 +171,78 @@ const EPOCHS = [-2000, -500, -125, -60, 0, 33, 90, 125, 160, 250, 333, 610, 1000
     const near = corr(0, 2), mid = corr(0, 125), gens = [1, 2, 3, -1, -2].map(k => corr(0, k * P));
     check(near > 0.9, `over 2 Myr the arms barely change in the pattern frame (correlation ${near.toFixed(3)})`);
     check(mid < 0.75 && Math.max(...gens.map(Math.abs)) < 0.6, `arms change: correlation with today ${mid.toFixed(2)} after 125 Myr, |${Math.max(...gens.map(Math.abs)).toFixed(2)}| at later generation peaks`);
+}
+
+// Remove each peak's actual attachment angle, then search all global
+// rotations. A new rigid offset alone passes the pattern-frame test above.
+{
+    const N = 256, rings = 24;
+    function peak(k) {
+        const a = m.patternAngles(k * P * MYR), g = a.dyn.gens.find(g => g.w === 1);
+        const data = new Float64Array(N * rings), s = {};
+        let power = 0;
+        for (let i = 0; i < rings; i++) {
+            const R = 5000 + i * 400;
+            let mean = 0;
+            for (let j = 0; j < N; j++) {
+                const b = g.base + 2 * Math.PI * j / N;
+                const y = m.structureAt(R * Math.cos(b), R * Math.sin(b), a, s).young;
+                data[i * N + j] = y; mean += y / N;
+            }
+            for (let j = 0; j < N; j++) power += (data[i * N + j] -= mean) ** 2;
+        }
+        return { data, power };
+    }
+    function bestRotation(a, b) {
+        let best = -Infinity;
+        for (let shift = 0; shift < N; shift++) {
+            let sum = 0;
+            for (let i = 0; i < N * rings; i += N) for (let j = 0; j < N; j++) {
+                sum += a.data[i + j] * b.data[i + ((j + shift) % N)];
+            }
+            best = Math.max(best, sum / Math.sqrt(a.power * b.power));
+        }
+        return best;
+    }
+    const today = peak(0);
+    const scores = [-40, -12, -2, -1, 1, 2, 4, 12, 40].map(k => bestRotation(today, peak(k)));
+    check(Math.max(...scores) < 0.8,
+        `spiral peaks differ even after the best rigid rotation (correlations ${scores.map(v => v.toFixed(3)).join(", ")})`);
+}
+
+// Peaks, handovers and the tiny interval just before a peak when the
+// volume moves slot 1 to slot 0. Compare the phase actually sent to GLSL
+// with the CPU model, and the worker's old-star density with that same map.
+{
+    let phaseError = 0, oldError = 0, sampled = 0;
+    const s = {};
+    for (const e of [-333, -100, -21, -4, 0, 4, 21, 100, 333]) {
+        const ctx = rf.epochContext(e), angles = m.patternAngles(ctx.tE * MYR);
+        for (let i = 0; i < 200; i++) {
+            const R = 3800 + i * 60, beta = i * 2.4;
+            const expected = m.structureAt(R * Math.cos(beta + ctx.phi), R * Math.sin(beta + ctx.phi), angles, s).old;
+            const worker = rf.oldModAt(ctx, R * Math.cos(beta), R * Math.sin(beta));
+            oldError = Math.max(oldError, Math.abs(worker - expected));
+            sampled++;
+        }
+    }
+    for (const t of [-3001, -250, -125, 0, 125, 249, 250, 375, 9999]) {
+        const gs = dyn.generationState(t * MYR), u = dyn.dynamicsUniformValues(t * MYR, gs);
+        let j = 0;
+        for (const g of gs.gens) {
+            if (!(g.w > 0)) continue;
+            for (const R of [3000, 4000, 6100, 9000, 13750, 14000, 19000]) {
+                const r = Math.max(0, Math.min(1, (R - dyn.SPIRAL.shapeInnerPc) / (dyn.SPIRAL.shapeOuterPc - dyn.SPIRAL.shapeInnerPc)));
+                const x = r * r * (3 - 2 * r);
+                const phase = u.uGenA[j] + dyn.windRadMyr(R) * u.uGenA[j + 1]
+                    + x * (u.uGenShape[j] + (1 - x) * u.uGenShape[j + 1]);
+                phaseError = Math.max(phaseError, Math.abs(phase - dyn.generationAngle(g, R)));
+            }
+            j += 2;
+        }
+    }
+    check(phaseError < 1e-12 && oldError < 1e-9,
+        `volume uniform phase error ${phaseError.toExponential(1)} rad, worker density error ${oldError.toExponential(1)} over ${sampled} points`);
 }
 
 // 6. Material structure: the epoch frame turns at Omega(R); the circular

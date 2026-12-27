@@ -169,7 +169,8 @@ function placeMesh(mesh, tSec) {
 function epochUniforms(e) {
     let u = state.epochU.get(e);
     if (!u) {
-        u = { uTau: { value: 0 }, uEpW: { value: 0 }, uGenC: { value: new THREE.Vector4() }, uGenWv: { value: new THREE.Vector4(1, 0, 1, 0) } };
+        u = { uTau: { value: 0 }, uEpW: { value: 0 }, uGenC: { value: new THREE.Vector4() },
+            uGenWv: { value: new THREE.Vector4(1, 0, 1, 0) }, uGenShape: { value: new THREE.Vector4() } };
         state.epochU.set(e, u);
     }
     return u;
@@ -183,6 +184,7 @@ function updateEpochUniforms(e, tSec) {
     const phi = epochPhi(e), g0 = _gs.gens[0], g1 = _gs.gens[1];
     u.uGenC.value.set(wrapAngle(phi - g0.base), g0.tau, wrapAngle(phi - g1.base), g1.tau);
     u.uGenWv.value.set(g0.w, g1.w, g0.wGas, g1.wGas);
+    u.uGenShape.value.set(g0.twist, g0.bend4, g1.twist, g1.bend4);
 }
 // Disk epochs to hold meshes for: those carrying weight, and the next one
 // (either time direction) shortly before its hand-over starts.
@@ -327,10 +329,10 @@ function retuneLimit() {
 // every resolved star), and less where stars are denser (for a uniform
 // medium N(<m) ~ n 10^(0.6 m), so n x f costs 1.67 log10 f magnitudes).
 const _gs0 = {};
-function guessLimit(camG, sunG) {
+function guessLimit(camG, sunG, angles) {
     const dSun = Math.hypot(camG[0] - sunG[0], camG[1] - sunG[1], camG[2] - sunG[2]);
     const base = RESOLVED_MAG_LIMIT - 1.5 * Math.min(1.5, Math.max(0, Math.log10(Math.max(dSun, 1) / 100)));
-    mwSample(camG[0], camG[1], camG[2], patternAngles(0, {}), null, 0, _gs0, 1e9, 1e9, 1e9);
+    mwSample(camG[0], camG[1], camG[2], angles, null, 0, _gs0, 1e9, 1e9, 1e9);
     const f = (_gs0.young + _gs0.thin + _gs0.thick + _gs0.halo + _gs0.bar) / MW.jSun;
     const m = Math.min(RESOLVED_MAG_LIMIT, base - 1.67 * Math.log10(Math.max(f, 1)));
     return Math.max(MAG_MIN, Math.round(m / MAG_STEP) * MAG_STEP);
@@ -389,7 +391,8 @@ export function updateResolvedField({ camWorldKm, tSec, sfr = 1, keep = 1, activ
     const sunG = getSunGalAnchor();
     // Large moves shift the limit by the change in the estimate (keeping the
     // budget controller's learned offset); the controller refines it.
-    const guess = guessLimit(_g, sunG);
+    const angles = patternAngles(tSec, _ang);
+    const guess = guessLimit(_g, sunG, angles);
     if (state.guessAtGen === null) {
         state.guessAtGen = guess;
         if (guess !== state.genMLim) startGen(guess);
@@ -401,7 +404,7 @@ export function updateResolvedField({ camWorldKm, tSec, sfr = 1, keep = 1, activ
     // Pick the bin most in need of a rebuild.
     let best = null, bestScore = 0;
     const camR = Math.hypot(_g[0], _g[1]), shear = shearRadMyr(camR);
-    const barTheta = patternAngles(tSec, _ang).bar;
+    const barTheta = angles.bar;
     const frames = [{ family: FAMILY_BAR, e: null }, ...needed.map((e, i) => ({ family: FAMILY_DISK, e, first: i === 0 }))];
     for (const fr of frames) {
         const disk = fr.family === FAMILY_DISK;

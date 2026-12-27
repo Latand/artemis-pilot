@@ -39,6 +39,7 @@
 // the same deterministic maps and samples it exactly as the GPU does, so
 // selection and drawing agree.
 import { MAP_EXTENT_PC } from "./galaxyMaps.js";
+import { generationAngle } from "./galaxyDynamics.js";
 
 export const ARM_NR = 512, ARM_NB = 2048;   // ARM_NB: a power of two
 const SUB = 2;
@@ -138,30 +139,21 @@ export function armSample(T, R, psi, out) {
     return out;
 }
 
-// Spiral generations as the transport uses them, relative to an epoch
-// frame (galaxyDynamics.generationState gens, epoch frame angle phiE): per
-// generation its weight and the offset c = phiE - base, with tau the time
-// since its peak (Myr): its map-frame angle at radius R is psi = (epoch-frame
-// angle) + c - W(R) tau. Writes [w0, c0, tau0, w1, c1, tau1].
-export function armGens(gs, phiE, out = new Float64Array(6)) {
-    for (let k = 0; k < 2; k++) {
-        const g = gs.gens[k];
-        out[3 * k] = g.w;
-        out[3 * k + 1] = phiE - g.base;
-        out[3 * k + 2] = g.tau;
-    }
-    return out;
+// Rotate the generation origins into the material epoch's frame once per
+// selection. The worker then uses the volume's full radius-dependent phase.
+export function armGens(gs, phiE) {
+    return gs.gens.map(g => ({ ...g, base: g.base - phiE }));
 }
 
 const _s = [0, 0];
-// sum_g w_g P(R, a + c_g - W tau_g) and its derivative in a.
+// sum_g w_g P(R, a - A_g(R)) and its derivative in a.
 function mix(T, R, a, W, G, out) {
     let p = 0, h = 0;
-    for (let k = 0; k < 6; k += 3) {
-        const w = G[k];
-        if (!(w > 0)) continue;
-        armSample(T, R, a + G[k + 1] - W * G[k + 2], _s);
-        p += w * _s[0]; h += w * _s[1];
+    for (let k = 0; k < G.length; k++) {
+        const g = G[k];
+        if (!(g.w > 0)) continue;
+        armSample(T, R, a - generationAngle(g, R, W), _s);
+        p += g.w * _s[0]; h += g.w * _s[1];
     }
     out[0] = p; out[1] = h;
     return out;
@@ -223,12 +215,12 @@ vec2 armPH(float R, float psi) {
 // its label offset.
 float armDelta(vec2 q, float R, float om, float dc) {
     if (R >= ${MAP_EXTENT_PC.toFixed(1)}) return 0.0;
-    float W = dynWind(om), bq = atan(q.y, q.x);
-    float a = bq + om * uTau, a0 = a + uGenC.x - W * uGenC.y, a1 = a + uGenC.z - W * uGenC.w;
+    float a = atan(q.y, q.x) + om * uTau;
+    vec2 phase = a + uGenC.xz - dynWind(om) * uGenC.yw - dynShape(R);
     float d = 0.0;
     for (int it = 0; it < ${ARM_NEWTON}; it++) {
-        vec2 s = uGenWv.x * armPH(R, a0 + d);
-        if (uGenWv.y > 0.0) s += uGenWv.y * armPH(R, a1 + d);
+        vec2 s = uGenWv.x * armPH(R, phase.x + d);
+        if (uGenWv.y > 0.0) s += uGenWv.y * armPH(R, phase.y + d);
         d -= (d + s.x - dc) / max(s.y, ${H_FLOOR.toFixed(2)});
     }
     return d;
