@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { K, MU_S, PC_KM, DARK_MATTER } from '../constants.js';
 import { G, WORLD, BH } from '../state.js';
+import { MW_STARS } from '../universe/darkHalos.js';
 import { camera, cam, scene, renderQuality } from '../scene.js';
 import { tierDepthRange } from './tierDepth.js';
 import { eph } from '../ephemeris.js';
@@ -148,13 +149,12 @@ export function updateLargeScaleFlow(dtSim, dtReal, opacity, sunPosition) {
         -(eph.earthY+BH.y[i])*K,BH.mu[i]/MU_S,BH.rs[i]*K,0,0,"Placed compact objects");
     const gc = galacticCenterScene();
     const stellarCore = 2600*PC_KM*K;
-    add(...gc,6e10,stellarCore,0,0,"Milky Way stars");
+    add(...gc,MW_STARS,stellarCore,0,0,"Milky Way stars");
     if (G.darkMatter) add(...gc,DARK_MATTER.HALO_MASS_SOLAR,DARK_MATTER.SOFTENING_PC*PC_KM*K,
         DARK_MATTER.SCALE_RADIUS_PC*PC_KM*K,DARK_MATTER.VIRIAL_RADIUS_PC*PC_KM*K,"Milky Way halo");
     const localGalaxies = galaxyFlowSources(camera, scale, 18, G.darkMatter, true, cam.tgt);
     for (const gal of [...localGalaxies,...cachedGalaxies]) {
-        // M31 uses its existing merger-model total mass with dark matter on.
-        // Other catalog galaxies contribute estimated stellar masses only.
+        // Local Group totals (where available) already include the halo.
         add(gal.x,gal.y,gal.z,gal.mass,gal.core,0,0,gal.label);
     }
     wells.sort((a,b) => b.mass/Math.max(b.core*b.core, (b.x-cam.tgt.x)**2+(b.y-cam.tgt.y)**2+(b.z-cam.tgt.z)**2,1) -

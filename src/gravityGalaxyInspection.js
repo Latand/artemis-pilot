@@ -29,11 +29,14 @@ export function getGalaxyGravityInspection() {
         if(!(r2>0&&w.mass>0))continue;
         const k=MU_S*w.mass/(r2*Math.sqrt(r2));
         const members=w.members||1;
-        contributions.push({id:`galaxy:${w.partition}:${w.groupKey}`,label:w.label==='Andromeda'?`Andromeda${members>1?' group':''}`:`Catalog group · ${members} ${members===1?'galaxy':'galaxies'}`,
+        contributions.push({id:`galaxy:${w.partition}:${w.groupKey}`,label:w.label!=='Catalog galaxies'?`${w.label}${members>1?' group':''}`:`Catalog group · ${members} ${members===1?'galaxy':'galaxies'}`,
             acceleration:[dx*k,dy*k,dz*k],position:[w.x/K,-w.z/K,w.y/K],kind:'galaxy'});
     }
     const net=[0,0,0];for(const c of contributions)for(let i=0;i<3;i++)net[i]+=c.acceleration[i];
     return {supported:contributions.length>0,name:'Milky Way neighborhood',position:[gc[0]/K,-gc[2]/K,gc[1]/K],
         contributions,net,estimated:true,frame:'Milky Way context estimate',predictionSupported:false,
-        note:'View context changes to the Milky Way center; your pinned selection stays unchanged. Estimated direction from a bounded sample of apparent galaxy positions and approximate masses, not a complete matter census. Andromeda uses the merger-model halo mass when dark matter is on; other catalog masses are stellar-light estimates. Galaxies replace their member stars and the Milky Way excludes self-pull. This field is not applied to the local simulation; no galaxy-wide N-body forecast.'};
+        note:'The pinned selection stays unchanged. Direction uses a sample of apparent galaxy positions at the Milky Way center. ' +
+            (G.darkMatter ? 'Andromeda uses the merger total. Triangulum and the Large Magellanic Cloud (LMC) use inferred totals. Other galaxies use starlight estimates. ' :
+                'With halo gravity off, all neighbors use starlight estimates. ') +
+            'Each galaxy replaces its member stars. The estimate excludes Milky Way self-pull and stays separate from local flight dynamics.'};
 }

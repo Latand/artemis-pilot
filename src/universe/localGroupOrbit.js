@@ -68,14 +68,19 @@ let mergerTable = null;
 
 // KDK leapfrog integration of the relative separation vector (x,y), run once
 // and cached. See the module comment above for the physical model.
-export function buildMergerTable() {
-    const gmMW = G_SI * 1e-9 * MERGER.massMWMsun * MSUN_KG;   // km^3/s^2
-    const gmM31 = G_SI * 1e-9 * MERGER.massM31Msun * MSUN_KG;
+// A comparison can replace the masses and halo drag on a separate, shorter
+// integration. Only getMergerTable() owns the live orbit and its listeners.
+export function buildMergerTable({
+    massMWMsun = MERGER.massMWMsun, massM31Msun = MERGER.massM31Msun,
+    frictionEta0PerGyr = MERGER.frictionEta0PerGyr, tableMaxGyr = MERGER.tableMaxGyr,
+} = {}) {
+    const gmMW = G_SI * 1e-9 * massMWMsun * MSUN_KG;   // km^3/s^2
+    const gmM31 = G_SI * 1e-9 * massM31Msun * MSUN_KG;
     const aMW = MERGER.hernquistMWKpc * KPC_KM, aM31 = MERGER.hernquistM31Kpc * KPC_KM;
     const etaScaleKm = MERGER.frictionScaleKpc * KPC_KM;
-    const eta0 = MERGER.frictionEta0PerGyr / GYR_SEC;
+    const eta0 = frictionEta0PerGyr / GYR_SEC;
     const dt = MERGER.tableDtGyr * GYR_SEC;
-    const tMax = MERGER.tableMaxGyr * GYR_SEC;
+    const tMax = tableMaxGyr * GYR_SEC;
     const sampleDt = MERGER.tableSampleGyr * GYR_SEC;
     const nSamples = Math.floor(tMax / sampleDt) + 2;
     const tSec = new Float64Array(nSamples);
@@ -150,8 +155,7 @@ export function mergerEpochGyr() {
     return getMergerTable().mergedSec / GYR_SEC;
 }
 
-export function mergerRelativeKmAt(simTSeconds) {
-    const tbl = getMergerTable();
+export function mergerRelativeKmAt(simTSeconds, tbl = getMergerTable()) {
     const t = Math.max(0, Number.isFinite(simTSeconds) ? simTSeconds : 0);
     const arr = tbl.tSec, n = arr.length;
     if (t <= arr[0]) return { x: tbl.xKm[0], y: tbl.yKm[0] };
@@ -171,8 +175,8 @@ export function mergerRelativeKmAt(simTSeconds) {
 
 // Pure, deterministic: MW-M31 3-D separation (kpc) at a given sim time
 // (seconds, matching G.t). Exported for smoke:merger.
-export function mergerSeparationKpcAt(simTSeconds) {
-    const { x, y } = mergerRelativeKmAt(simTSeconds);
+export function mergerSeparationKpcAt(simTSeconds, table) {
+    const { x, y } = mergerRelativeKmAt(simTSeconds, table);
     return Math.hypot(x, y) / KPC_KM;
 }
 
