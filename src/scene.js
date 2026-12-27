@@ -436,7 +436,36 @@ export function applyCamera() {
     applyCameraRoll();
 }
 const ptrs = new Map();
-let pinchD = 0;
+let pinchD = 0, pinchX = 0, pinchY = 0, pinchFrame = null;
+
+// Apply both contacts together. Panning on either move alone detaches
+// the camera from its focus even when the two movements cancel out.
+function samplePinch(apply) {
+    if (ptrs.size !== 2) return;
+    const it = ptrs.values();
+    const a = it.next().value, b = it.next().value;
+    const d = Math.hypot(a.x - b.x, a.y - b.y);
+    const x = (a.x + b.x) * .5, y = (a.y + b.y) * .5;
+    if (apply && !G.cabin) {
+        if (d >= 12 && pinchD >= 12 && d !== pinchD) {
+            const zoom = Math.max(-.22, Math.min(.22, Math.log(pinchD / d)));
+            cam.dist = Math.min(CAM_DIST_MAX, Math.max(.03, cam.dist * Math.exp(zoom)));
+            cam.distTarget = null;
+        }
+        if (Math.hypot(x - pinchX, y - pinchY) > .25) panBy(x - pinchX, y - pinchY);
+    }
+    pinchD = d;
+    pinchX = x;
+    pinchY = y;
+}
+function endPinch(apply) {
+    if (pinchFrame !== null) {
+        cancelAnimationFrame(pinchFrame);
+        pinchFrame = null;
+        if (apply) samplePinch(true);
+    }
+    pinchD = 0;
+}
 export let lastPtr = null;
 const lastPtrPos = [0, 0];
 const el = renderer.domElement;
@@ -635,13 +664,13 @@ function finishShipGrab(e) {
 }
 function onDown(e) {
     try { el.setPointerCapture(e.pointerId); } catch (err) { }
-    if (startShipGrab(e)) return;
+    if (ptrs.size >= 2 || shipGrab.active) return;
+    if (shipGrab.pending) {
+        ptrs.set(shipGrab.id, { x: shipGrab.startX, y: shipGrab.startY, btn: shipGrab.btn });
+        resetShipGrab();
+    } else if (!ptrs.size && startShipGrab(e)) return;
     ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, btn: e.button });
-    if (ptrs.size === 2) {
-        const it = ptrs.values();
-        const a = it.next().value, b = it.next().value;
-        pinchD = Math.hypot(a.x - b.x, a.y - b.y);
-    }
+    samplePinch(false);
 }
 function onMove(e) {
     if (updateShipGrab(e)) return;
@@ -660,18 +689,17 @@ function onMove(e) {
             cam.yaw += dx * .0052;
             cam.pitch = Math.min(1.45, Math.max(-1.45, cam.pitch + dy * .0052));
         }
-    } else if (ptrs.size === 2) {
-        const it = ptrs.values();
-        const a = it.next().value, b = it.next().value;
-        const d = Math.hypot(a.x - b.x, a.y - b.y);
-        if (pinchD > 0) { cam.dist = Math.min(CAM_DIST_MAX, Math.max(.03, cam.dist * pinchD / d)); cam.distTarget = null; }
-        pinchD = d;
-        panBy(dx * .5, dy * .5); // two-finger drag pans too
+    } else if (ptrs.size === 2 && pinchFrame === null) {
+        pinchFrame = requestAnimationFrame(() => {
+            pinchFrame = null;
+            samplePinch(true);
+        });
     }
 }
 function onUp(e) {
-    if (finishShipGrab(e)) { ptrs.delete(e.pointerId); pinchD = 0; return; }
-    ptrs.delete(e.pointerId); pinchD = 0;
+    if (finishShipGrab(e) || !ptrs.has(e.pointerId)) return;
+    endPinch(e.type === "pointerup");
+    ptrs.delete(e.pointerId);
 }
 // Releasing flight ownership is cancellation, never a throw. In particular,
 // stale pointermove/up events must not overwrite a restored scenario snapshot.
@@ -679,7 +707,7 @@ function cancelPointerGestures() {
     const ids = new Set(ptrs.keys());
     if (shipGrab.id >= 0) ids.add(shipGrab.id);
     resetShipGrab();
-    ptrs.clear(); pinchD = 0;
+    endPinch(false); ptrs.clear();
     for (const id of ids) {
         try { if (el.hasPointerCapture(id)) el.releasePointerCapture(id); } catch { }
     }

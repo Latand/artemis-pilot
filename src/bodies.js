@@ -138,6 +138,17 @@ function orbitEllipseGeometry(aKm, e, varpi = 0, segs = seg(720, 240), inc = 0, 
 export const sunDirW = new THREE.Vector3(1, 0, 0); // world-space Earth→Sun
 export const shaderTick = { earthUniforms: null, atmoUniforms: null, coronaUniforms: null, pnUniforms: null };
 const bodyCamera = new THREE.Vector3();
+const markerForward = new THREE.Vector3();
+const markerOffset = new THREE.Vector3();
+
+// Perspective projection divides by view depth. Radial distance makes
+// off-axis beacons grow toward the corners of a wide viewport.
+function updatePlanetBeacon(marker, position, camera, radius, pxScale, guide) {
+    const depth = markerOffset.subVectors(position, camera.position).dot(markerForward);
+    const pixels = radius * pxScale / Math.max(radius, depth);
+    marker.scale.setScalar(Math.max(0, depth) * (renderQuality.mobile ? 12 : 10) / Math.max(1, pxScale));
+    marker.material.opacity = .9 * (1 - THREE.MathUtils.smoothstep(pixels, 1, 4)) * guide;
+}
 const inverseRotation = new THREE.Quaternion();
 const detailOptions = new URLSearchParams(location.search);
 const cloudsEnabled = detailOptions.get("clouds") !== "0";
@@ -180,11 +191,11 @@ export function updateBodyShaders(camera, t, simExposureSeconds = 0, moonSpin = 
     const pxScale = viewportSize.pxScale;
     const earthDistance = camera.position.distanceTo(earthG.position);
     const earthPx = radius * pxScale / Math.max(radius, earthDistance);
-    earthBeacon.scale.setScalar(earthDistance * (renderQuality.mobile ? 12 : 10) / Math.max(1, pxScale));
+    markerForward.set(0, 0, -1).applyQuaternion(camera.quaternion);
     if (updateEarthSurfaceExposure(earth.material, clouds.material, OMEGA_EARTH,
         OMEGA_EARTH + 2 * Math.PI / (14 * 86400), earth.visible && earthPx > 1 ? simExposureSeconds : 0)) surfaceExposureState.active++;
     const earthGuide = THREE.MathUtils.smoothstep(AU_KM * K * pxScale / Math.max(1e-9, camera.position.distanceTo(sunPos)), 6, 24);
-    earthBeacon.material.opacity = .9 * (1 - THREE.MathUtils.smoothstep(earthPx, 1, 4)) * earthGuide;
+    updatePlanetBeacon(earthBeacon, earthG.position, camera, radius, pxScale, earthGuide);
     earthBeacon.visible = earthBeacon.material.opacity > .01;
     if (earthG.visible && earthPx > 2) requestCloudDetails();
     clouds.visible = earth.visible && !!clouds.material.alphaMap && earthPx > 1;
@@ -216,8 +227,7 @@ export function updateBodyShaders(camera, t, simExposureSeconds = 0, moonSpin = 
         updateBodySurface(plSurfaces[i].material, t);
         if (updateSurfaceRotationExposure(plSurfaces[i].material, p.spin, plSurfaces[i].visible && rpx > 1 ? simExposureSeconds : 0)) surfaceExposureState.active++;
         // A distant marker fades continuously as the physical disk resolves.
-        plGlows[i].scale.setScalar(distance * (renderQuality.mobile ? 12 : 10) / Math.max(1, pxScale));
-        plGlows[i].material.opacity = 0.9 * (1 - THREE.MathUtils.smoothstep(rpx, 1, 4)) * (plGlows[i].userData.guideFade ?? 1);
+        updatePlanetBeacon(plGlows[i], group.position, camera, p.R * K, pxScale, plGlows[i].userData.guideFade ?? 1);
         for (const child of group.children) {
             const direction = child.material?.userData.sunDirection;
             if (direction) {
