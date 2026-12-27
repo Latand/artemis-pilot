@@ -63,6 +63,12 @@ export function degenerateFactor(tGyr) {
     return 1 / (1 + Math.exp((Math.log10(yr) - DEGENERATE_CENTER_LOG10_YR) / DEGENERATE_WIDTH_LOG10));
 }
 
+// The merger pair uses the same old/young-light split for the diffuse
+// envelope and its locally resolved population.
+export function mergerLuminosity(era, evolution) {
+    return 0.04 * era.blueFrac + 0.96 * evolution.passive;
+}
+
 // Integrated V light, B light (relative units) and passive light at cosmic time t.
 // Two quadratures: over formation time (log-spaced after t_f, where the star
 // formation history peaks) for stars older than ageCut, and over age

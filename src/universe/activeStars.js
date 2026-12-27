@@ -1,4 +1,5 @@
 import { journalRevision } from './universeJournal.js';
+import { galaxyCatalogRevision } from './galaxyRegistry.js';
 import { foreignStarById, isForeignStarId, updateForeignStar, sampleForeignStars } from './foreignStars.js';
 import { proceduralBinary, binarySeparationAt } from "./stellarBinary.js";
 import { catalogIdentityKeys } from "./catalogIdentity.js";
@@ -104,6 +105,7 @@ export function activeStarSetRevision() { return ACTIVE_SET_REVISION; }
 const GRAVITY_IDS = new Set();
 const PINNED_PROC = new Map();
 let GENERATED_SEED = getSeed();
+let foreignCatalogRevision = -1, foreignJournalRevision = -1;
 function forgetStaleGeneratedSources() {
     const seed = getSeed();
     if (GENERATED_SEED === seed) return;
@@ -658,6 +660,13 @@ function rebuildGravityStars(wx, wy, wz, forcedIndex, forcedProcId, forcedCatalo
 // .decorrelatedFrameSec only the nearest decorrelatedRadiusPc is sampled.
 export function refreshActiveStars(wx = 0, wy = 0, wz = 0, focus = -1, simT = 0, frameAdvanceSec = 0) {
     forgetStaleGeneratedSources();
+    // Publishing the worker catalog or restoring an intervention can change
+    // physical membership without advancing time or moving either observer.
+    if (foreignCatalogRevision !== galaxyCatalogRevision() || foreignJournalRevision !== journalRevision()) {
+        foreignCatalogRevision = galaxyCatalogRevision();
+        foreignJournalRevision = journalRevision();
+        ACTIVE_REFRESH_KEY = ''; GRAVITY_REFRESH_KEY = ''; FAST_REFRESH.seed = undefined;
+    }
     syncGalacticFrame(simT);
     FORMATION_TIME = simT;
     // A reverse slice starting exactly at birth belongs to the pre-birth side.

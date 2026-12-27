@@ -195,6 +195,7 @@ export function updateSystemRender(system, simT, camera, focus = "", simExposure
     const mobile = typeof window !== 'undefined' && window.innerWidth < 720;
     teffToRGB(system.hostTeff || 5772, hostRGB);
     hostColor.setRGB(hostRGB[0], hostRGB[1], hostRGB[2], THREE.SRGBColorSpace);
+    if (system.hostStar.galaxyId) hostColor.multiplyScalar(system.hostStar.galaxyLight ?? 1);
     for (let i = 0; i < SYS_MAX_PLANETS; i++) {
         const slot = groups[i], p = slot.planet;
         if (!p) continue;

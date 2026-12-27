@@ -10,6 +10,7 @@ import { linearStarColor } from './stellarAppearance.js';
 import { ACTIVE_STARS } from '../universe/activeStars.js';
 import { getSeed } from '../universe/galaxy.js';
 import { journalRevision } from '../universe/universeJournal.js';
+import { galaxyCatalogRevision } from '../universe/galaxyRegistry.js';
 import { PC_KM } from '../universe/coords.js';
 
 let mesh, last = '', rows = [], lastT = NaN;
@@ -27,7 +28,7 @@ export function initForeignStarField(scene) {
 export function updateForeignStarField(camera, world, t) {
     if (!mesh) return;
     // Small spatial cells amortize discovery; exact time publication is separate.
-    const key = [getSeed(), ...world.map(v => Math.floor(v / PC_KM)), Math.floor(t / 31557600), journalRevision()].join(':');
+    const key = [getSeed(), galaxyCatalogRevision(), ...world.map(v => Math.floor(v / PC_KM)), Math.floor(t / 31557600), journalRevision()].join(':');
     const discoveryT0 = PERF.enabled ? performance.now() : 0;
     const rediscovered = key !== last;
     if (rediscovered) { rows = sampleForeignStars(world, t); last = key; }

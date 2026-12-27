@@ -409,6 +409,11 @@ export function updateStars(camera, dtR) {
             // The point (catalogStars.js curated layer, or e.point for an
             // active star) fades 0.75 -> 3 px as the photosphere resolves.
             const rScene = e.star.R * K;
+            if (e.star.galaxyId) {
+                const surface = e.photosphere.material.userData.photosphere;
+                surface.uniforms.uSurfaceGain.value = surface.profile.opticalGain * e.star.galaxyLight;
+                e.absMag = activeAbsMagV(e.star, e.tempK);
+            }
             e.photosphere.scale.setScalar(e.star.R / e.initialRadiusKm);
             const radiusPx = rScene * pxScale / Math.max(rScene, d);
             const disk = THREE.MathUtils.smoothstep(radiusPx, .75, 3);

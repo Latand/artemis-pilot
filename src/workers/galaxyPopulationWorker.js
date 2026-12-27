@@ -9,6 +9,7 @@
 // own float64 origin: attributes are float32 offsets from the chunk centre.
 import { decodeLocalVolume, decode2mrs, LOCAL_VOLUME_PATH, TWOMRS_MANIFEST_PATH } from "../universe/galaxyCatalogs.js";
 import { buildGalaxyPopulation, PROV } from "../universe/galaxyPopulation.js";
+import { indexGalaxyChunk } from "../universe/galaxyTravelIndex.js";
 
 const CHUNK = 8192;
 
@@ -56,6 +57,7 @@ export function packPopulation(pop) {
     for (let s = 0; s < order.length; s += CHUNK) runs.push(order.slice(s, s + CHUNK));
     const chunks = [];
     const transfer = [];
+    const chunkId = new Uint16Array(n), rowId = new Uint16Array(n);
     for (let c = 0; c < runs.length; c++) {
         const idx = runs[c];
         const m = idx.length;
@@ -75,22 +77,30 @@ export function packPopulation(pop) {
             phot[k * 4] = pop.MV[i]; phot[k * 4 + 1] = pop.bv[i]; phot[k * 4 + 2] = pop.hKpc[i]; phot[k * 4 + 3] = pop.bulge[i];
             tt[k] = pop.prov[i] === PROV.MILKY_WAY ? 100 + pop.T[i] : pop.T[i];   // +100 flags the Milky Way entry
             gid[k] = i;
+            chunkId[i] = c;
+            rowId[i] = k;
             if (pop.MV[i] < minMV) minMV = pop.MV[i];
             if (pop.hKpc[i] > maxH) maxH = pop.hKpc[i];
             rMax = Math.max(rMax, Math.hypot(ux[i] - cx, uy[i] - cy, uz[i] - cz) + Math.hypot(delta[k * 3], delta[k * 3 + 1], delta[k * 3 + 2]));
         }
         chunks.push({ center: [cx, cy, cz], count: m, radiusMpc: rMax, minMV, maxHKpc: maxH, unit, delta, shape, phot, t: tt, gid, lg: c === 0 });
+        if (c > 0) {
+            const chunk = chunks[c];
+            chunk.travelBounds = indexGalaxyChunk(chunk);
+            transfer.push(chunk.travelBounds.buffer);
+        }
         transfer.push(unit.buffer, delta.buffer, shape.buffer, phot.buffer, tt.buffer, gid.buffer);
     }
     // CPU-side catalog for labels and picking (GC-relative, comoving Mpc).
     const pos = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) { pos[i * 3] = px[i]; pos[i * 3 + 1] = py[i]; pos[i * 3 + 2] = pz[i]; }
     const catalog = {
-        count: n, pos, MV: pop.MV, prov: pop.prov, name: pop.name, names: pop.names, T: pop.T, hKpc: pop.hKpc,
+        count: n, pos, MV: pop.MV, prov: pop.prov, name: pop.name, names: pop.names, T: pop.T, hKpc: pop.hKpc, chunkId, rowId,
         unit: pop.unit, mwIndex: mw, localGroupUnit: lg, unitCount: pop.units.count,
         gcHelioMpc: [ox, oy, oz], stats: pop.stats,
     };
     transfer.push(pos.buffer, pop.MV.buffer, pop.prov.buffer, pop.name.buffer, pop.T.buffer, pop.hKpc.buffer, pop.unit.buffer);
+    transfer.push(chunkId.buffer, rowId.buffer);
     return { chunks, catalog, transfer };
 }
 

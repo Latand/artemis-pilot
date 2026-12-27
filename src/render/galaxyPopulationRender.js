@@ -49,6 +49,8 @@ import { buildLightConeTable, lnScaleFactorAt, cosmicTimeGyr, COSMO, H0_PER_GYR 
 import { evolutionTable, EVOLUTION_NT, EVOLUTION_T, GALAXY_EVOLUTION_GLSL } from "../universe/galaxyEvolution.js";
 import { andromedaDiskFrame } from "../universe/mergerTides.js";
 import { galacticToWorld } from "../universe/coords.js";
+import { beginGalaxyCatalog, failGalaxyCatalog, publishGalaxyCatalog } from "../universe/galaxyRegistry.js";
+import { galaxyHit } from "./galaxyPicking.js";
 import { PERF, markPerf } from "../perf.js";
 
 const LC_N = 512;
@@ -482,20 +484,22 @@ export function initGalaxyPopulation(parent, { seed, options } = {}) {
     const base = new URL(".", location.href).href.replace(/\/+$/, "");
     const msg = { type: "build", id: 1, base, options: { ...(options || {}), ...(seed !== undefined ? { seed } : {}) } };
     state.building = true;
+    beginGalaxyCatalog();
     try {
         state.worker = new Worker(new URL("../workers/galaxyPopulationWorker.js", import.meta.url), { type: "module" });
         state.worker.onmessage = e => onBuilt(e.data);
-        state.worker.onerror = err => { state.error = String(err?.message || err); state.building = false; console.warn("galaxy population worker failed:", state.error); };
+        state.worker.onerror = err => { state.error = String(err?.message || err); state.building = false; failGalaxyCatalog(); console.warn("galaxy population worker failed:", state.error); };
         state.worker.postMessage(msg);
     } catch (err) {
         state.error = String(err?.message || err);
         state.building = false;
+        failGalaxyCatalog();
     }
 }
 
 function onBuilt(m) {
     state.building = false;
-    if (m.type !== "built") { state.error = m.message || "build failed"; console.warn("galaxy population:", state.error); return; }
+    if (m.type !== "built") { state.error = m.message || "build failed"; failGalaxyCatalog(); console.warn("galaxy population:", state.error); return; }
     state.catalog = m.catalog;
     for (const c of m.chunks) {
         const mesh = makeChunkMesh(c);
@@ -504,6 +508,7 @@ function onBuilt(m) {
         if (c.lg) initLocalGroup(c, mesh);
     }
     state.stats.buildMs = m.ms;
+    publishGalaxyCatalog(m.catalog, m.chunks, state.lg);
     state.ready = true;
     state.worker?.terminate();
     state.worker = null;
@@ -831,6 +836,9 @@ export function updateGalaxyPopulation(camera, f) {
         EXPOSURE.fresh = false;
         EXPOSURE.auto = Math.exp(Math.log(EXPOSURE.auto) + (Math.log(target) - Math.log(EXPOSURE.auto)) * k);
     } else if (blend <= 0) { EXPOSURE.auto = Math.max(EXPOSURE.min, f.exposure); EXPOSURE.fresh = true; }
+    // A direct approach can leave the high-gain overview between metering
+    // ticks. Apply the travel ceiling on that first frame too.
+    if (!f.overview) EXPOSURE.auto = Math.min(EXPOSURE.auto, Math.max(f.exposure, 8));
     EXPOSURE.value = Math.exp(Math.log(Math.max(1e-6, f.exposure)) * (1 - blend) + Math.log(EXPOSURE.auto) * blend);
     extragalacticExposure.value = EXPOSURE.auto;
     extragalacticExposure.blend = blend;
@@ -915,6 +923,12 @@ export function galaxyPopulationStatus() {
 }
 
 export function galaxyCatalog() { return state.catalog; }
+
+export function pickGalaxy(camera, x, y, width, height) {
+    if (!state.ready || !state.group.visible) return null;
+    return galaxyHit(state.chunks, state.shared, state.lcData, CHI_MAX_MPC,
+        camera.projectionMatrix, x, y, width, height);
+}
 
 // Bounded sample for the qualitative gravity overlay. Reuse the displayed
 // light-cone positions, including the live Local Group merger offsets, so

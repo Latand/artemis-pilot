@@ -28,6 +28,8 @@ import { parseSystemFocus } from "./universe/planetarySystem.js";
 import { serializeExploredSystem, restoreExploredSystem } from "./universe/exploredSystem.js";
 import { ensureHygCatalogLoaded } from "./universe/hygActiveCatalog.js";
 import { getSeed, setSeed } from "./universe/galaxy.js";
+import { resolveCatalogGalaxies } from "./universe/galaxySnapshot.js";
+import { syncGalacticFrame } from "./universe/galacticClock.js";
 import { getEpochMs, setEpochMs } from "./epoch.js";
 import { cancelTimeJump, jumpActive, jumpSaveWarp } from "./timeCtl.js";
 
@@ -51,12 +53,6 @@ function serializePromotedCatalogStars() {
         .map(star => Object.fromEntries(SERIAL_STAR_FIELDS
             .filter(field => star[field] !== undefined)
             .map(field => [field, star[field]])));
-}
-
-async function restorePromotedCatalogStars(rows = []) {
-    if (!rows?.length) return [];
-    const mod = await import("./catalogSearch.js");
-    return mod.restorePromotedCatalogStars(rows);
 }
 
 // epoch.js has landed (WP21), so the touch points use the static import
@@ -143,16 +139,24 @@ export async function loadState() {
     try { data = JSON.parse(localStorage.getItem(SLOT)); } catch (e) { /* corrupt slot falls through */ }
     if (!data || (data.v < 1 || data.v > 11)) { toast("No saved state · K to save one"); return false; }
     if (!validUniverseJournal(data.universeJournal)) { toast("Saved universe journal is invalid"); return false; }
+    if (data.procStars != null && !Array.isArray(data.procStars)) { toast("Saved star selection is invalid"); return false; }
     if (data.g?.observerMode !== undefined && typeof data.g.observerMode !== "boolean") {
         toast("Saved observer state is invalid"); return false;
     }
     // Catalog readiness is a preflight: no frame may see a loaded ship with
     // the previous world while this network/index operation is pending.
+    if (!await resolveCatalogGalaxies(data)) {
+        toast("Galaxy catalog unavailable · current session preserved");
+        return false;
+    }
     let exploredCatalogUnavailable = false;
     if (hygCatalogFocusId(data.exploredSystem?.hostFocus) || hygCatalogFocusId(parseSystemFocus(data.g?.focus)?.hostFocus)) {
         try { await ensureHygCatalogLoaded(); }
         catch { exploredCatalogUnavailable = true; }
     }
+    // Finish the last potentially asynchronous import before changing the
+    // seed, clock, edits or observer. A frame cannot see a mixed checkpoint.
+    const promoted = data.v >= 5 && data.hygStars?.length ? await import("./catalogSearch.js") : null;
     // Relinquish excursion ownership while its return world is still intact.
     // The exit listener restores that snapshot; it must run before any saved
     // seed, intervention, host or camera state is installed.
@@ -162,7 +166,8 @@ export async function loadState() {
     setSeed(data.v >= 9 && Number.isFinite(data.galaxySeed) ? (data.galaxySeed >>> 0) : DEFAULT_SEED);
     restoreUniverseJournal(data.universeJournal);
     applyEpochMs(data.v >= 9 ? data.epochMs : null);
-    const restoredStars = data.v >= 5 ? await restorePromotedCatalogStars(data.hygStars) : [];
+    const restoredStars = promoted ? promoted.restorePromotedCatalogStars(data.hygStars) : [];
+    syncGalacticFrame(data.g.t);
     const restoredProc = data.v >= 6 ? restorePinnedProceduralStars(data.procStars) : [];
     // Saves restore wall-time values directly; loading cancels any jump in flight. ap_uiMode stays a device preference outside the save format.
     cancelTimeJump("quickload");
