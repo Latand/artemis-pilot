@@ -22,7 +22,11 @@ Time Pulses remains a complete qualitative field, including the selected hole's 
 
 Except for a selected placed compact object, above a 20,000-light-year viewing distance, the panel switches to the **Milky Way context estimate**. It switches back below 14,000 light-years, so small zoom changes do not flicker. This changes the explanatory context, not the pinned selection or physical source set.
 
-At galaxy scale the target is the Milky Way center, excluding self-pull. Neighboring galaxies replace individual member stars, without adding both. The view reuses a bounded, coarsened source sample from the existing large-scale visualization, with at least the Local Group horizon. Andromeda uses the existing merger-model halo mass when dark matter is on; other catalog masses are estimates from stellar light. Positions are apparent/light-cone positions, not a synchronized dynamical census. Shares are fractions of sampled source magnitudes, not shares of the net. The estimate is never applied to world physics, and no galaxy-wide forecast is offered.
+At galaxy scale the target is the Milky Way center, excluding self-pull. The view reuses a bounded sample of apparent light-cone positions from the large-scale visualization. Its horizon includes at least the Local Group. Each galaxy replaces its member stars. With halo gravity on, Andromeda uses the existing merger total, while Triangulum and the Large Magellanic Cloud use inferred totals. Other galaxies use stellar light estimates. Each share compares one source magnitude to the sum of sampled magnitudes. Opposing directions can cancel. This estimate leaves world physics unchanged.
+
+## Dark matter map
+
+Enable the [Local Group potential map](dark-halos.md) to see halo contours over the starlight. Two sliders compare rotation speeds and Milky Way–Andromeda separations with and without halos. The map and its comparisons leave the flight switch and live scenario unchanged.
 
 ## Short coast path
 
