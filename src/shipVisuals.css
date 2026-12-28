@@ -17,7 +17,8 @@ body:is(.mode-direct,.mode-cabin,.mode-clean) :is(#shipVisualControls,.warpVisua
 .warpVisualControl:disabled { opacity:.4; }
 #mMenu .bubbleReadout { font-size:12px; }
 
-body.mode-observe #shipVisualControls [data-warp-visual], body.mode-observe .warpVisualNote { display:none; }
+body.mode-observe #shipVisualControls [data-warp-visual],
+body.mode-observe :is(#warpVisualNote, #dWarpVisualNote) { display:none; }
 
 .warpVisualNote { white-space:pre-line; }
 

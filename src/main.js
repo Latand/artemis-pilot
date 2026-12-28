@@ -6,7 +6,8 @@ import { withinStartupBudget } from './render/startupBudget.js';
 import { observerLabelAllowed } from './universe/observerLabels.js';
 import { aimExplorationCamera } from './universe/cameraNavigation.js';
 import { prepareSystemCameraAnchor, systemAnchor } from './render/systemPrecision.js';
-import { galaxyFocusPosition } from './galaxyTravel.js';
+import { approachGalaxy, galaxyFocusPosition } from './galaxyTravel.js';
+import { resolveCatalogGalaxies } from './universe/galaxySnapshot.js';
 import { initForeignStarField, updateForeignStarField, foreignCameraStars } from './render/foreignStarField.js';
 import { presentationExposureSeconds } from './render/orbitalExposureMath.js';
 import { updateVisibleTrajectories, hideVisibleTrajectories } from './render/visibleTrajectories.js';
@@ -30,7 +31,7 @@ import { stepWorld, WORLD_STEP } from "./worldStep.js";
 import { fmtMET, fmtKm, fmtDist, clamp01, smooth01, speedColor } from "./format.js";
 import { loadAllMaps, dotTexture } from "./textures.js";
 import {
-    scene, camera, composer, renderer, bloomPass, cam, applyCamera, viewportSize, put, projectTo, lastPtr,
+    scene, camera, composer, renderer, bloomPass, cam, applyCamera, viewportSize, put, projectTo, lastPtr, ownsSinglePointer,
     renderQuality, renderContext, renderFrameGate, sampleRenderPerformance, setQualityMode, bindQualityControls, hideLabel, setLabelDisplay, setRenderLoadShed, ensurePostProcessing,
     farTierGroup, renderSceneTiered, registerNearTierOnly, setCamRoll, applyCameraRoll, addBackgroundHook,
 } from "./scene.js";
@@ -59,12 +60,12 @@ import {
 import { flowCtx, flowVel } from "./flowfield.js";
 import { initRiver, updateRiver, updateShells, river, warmRiverCompute, resetRiverContext } from "./river.js";
 import { initCosmicLayer, updateCosmicLayer, cycleCosmicScale, mergerDebugState, mergerDisruptFractionAt, andromedaOffsetMpc } from "./cosmic.js";
-import { initGalaxyPopulation, updateGalaxyPopulation, galaxyPopulationStatus, galaxySharedUniforms, mergerParticipants } from "./render/galaxyPopulationRender.js";
+import { initGalaxyPopulation, updateGalaxyPopulation, galaxyPopulationStatus, galaxySharedUniforms, mergerParticipants, pickGalaxy } from "./render/galaxyPopulationRender.js";
 import { initMergerTides, startMergerTides, updateMergerTides, mergerKeepAt, mergerTidesStatus } from "./render/mergerTidesRender.js";
-import { MW_LIGHT, MW_DISK_OF_TOTAL, TIDES, keepAtRadius } from "./universe/mergerTides.js";
+import { MW_DISK_OF_TOTAL, TIDES, keepAtRadius } from "./universe/mergerTides.js";
 import { stellarExposure } from "./render/stellarAppearance.js";
 import { galacticCenterScene } from "./universe/starfield.js";
-import { evolutionAt } from "./universe/galaxyEvolution.js";
+import { evolutionAt, mergerLuminosity } from "./universe/galaxyEvolution.js";
 import { cosmicTimeGyr } from "./universe/cosmicExpansion.js";
 import { updateGalaxyVolume, renderGalaxyVolume, setGalaxyVolumeMagLimit, galaxyVolumeStats, galaxyVolumeExposureCap, resetGalaxyVolumeHistory } from "./render/galaxyVolume.js";
 import { initCatalogStars, updateCatalogStars, setCatalogStarsFade, refreshCatalogResiduals } from "./render/catalogStars.js";
@@ -87,6 +88,7 @@ import {
     setText as setHudText, systemSummary,
 } from "./hud.js";
 import { initInput, setFocus, blackHoleFocusIndex, starFocusIndex } from "./input.js";
+import { cancelPendingLoad } from "./saves.js";
 import { initNavigator, openNavigator } from "./navigator.js";
 import { initLog, noteBody, noteNotable, noteStar, updateRecords as updateDiscoveryRecords } from "./discoveryLog.js";
 import * as cinematic from "./cinematic.js";
@@ -269,6 +271,7 @@ function die(reason, swallowed) {
     showBanner("VEHICLE LOST", reason + " · MET " + fmtMET(G.t) + " · max Earth distance " + fmtKm(G.maxRE) + " · Δv used " + Math.round(G.dvUsed) + " m/s", "R TO REBUILD SHIP");
 }
 function restart() {
+    cancelPendingLoad();
     exitScenarioPlayback();
     cancelTimeJump("restart");
     resetEphem();
@@ -351,11 +354,17 @@ initExplorerUI({flyTo: flyFocus, openNavigator, openCatalog: openCatalogSearchLa
 // Camera/share-state must be applied before renderer warmup; otherwise startup
 // compiles the default low-orbit view, then immediately renders a different
 // restored or URL-selected view on the first live frame.
-function applyStartupCameraState() {
+async function applyStartupCameraState() {
     let restoredCamera = false;
+    let persistCamera = query.get("safestart") !== "1";
     try {
-        const saved = query.get("safestart") === "1" ? null : JSON.parse(localStorage.getItem("ap_cam") || "null");
-        if (saved && isFinite(saved.dist)) {
+        const saved = persistCamera ? JSON.parse(localStorage.getItem("ap_cam") || "null") : null;
+        if (saved && !(await resolveCatalogGalaxies(saved, 4000))) {
+            // Keep the last successful camera for the next launch if the
+            // catalog is slow or unavailable during this one.
+            persistCamera = false;
+            console.warn("Saved galaxy unavailable. Keeping the previous camera for the next launch.");
+        } else if (saved && isFinite(saved.dist)) {
             restoredCamera = true;
             cam.dist = saved.dist;
             cam.yaw = saved.yaw ?? cam.yaw;
@@ -389,7 +398,10 @@ function applyStartupCameraState() {
         computePrediction();
     }
     if (q.get("warp")) setWarp(+q.get("warp"), "startup");
-    if (q.get("focus")) { const f = q.get("focus"); G.focus = /^\d+$/.test(f) ? +f : f; }
+    if (q.get("focus")) {
+        const f = q.get("focus");
+        if (await resolveCatalogGalaxies({ focus: f }, 4000)) G.focus = /^\d+$/.test(f) ? +f : f;
+    }
     if (q.get("dist")) cam.dist = +q.get("dist");
     if (q.get("yaw")) cam.yaw = +q.get("yaw");
     if (q.get("pitch")) cam.pitch = +q.get("pitch");
@@ -404,6 +416,7 @@ function applyStartupCameraState() {
             dead: G.dead, bhRE: bhD, bhN: BH.n,
         });
     }, 400);
+    return persistCamera;
 }
 
 function installCameraPersistence() {
@@ -525,9 +538,8 @@ pushTrail(true);
 const predictionInitT0 = perfStart();
 computePrediction();
 perfEnd("startup.computePrediction", predictionInitT0);
-applyStartupCameraState();
-// A recovery session must not overwrite the saved normal camera.
-if (query.get("safestart") !== "1") installCameraPersistence();
+const persistCamera = await applyStartupCameraState();
+if (persistCamera) installCameraPersistence();
 
 async function warmRendererStartup() {
     const t0 = PERF.enabled ? performance.now() : 0;
@@ -768,8 +780,8 @@ function velocityForTarget(target, out) {
         out.vy = eph.earthVy + BH.vy[bi];
     } else if (stellarTarget(target)) {
         const star=stellarTarget(target);
-        out.vx = star.formedStar ? star.vx || 0 : 0;
-        out.vy = star.formedStar ? star.vy || 0 : 0;
+        out.vx = star.formedStar || star.galaxyId ? star.vx || 0 : 0;
+        out.vy = star.formedStar || star.galaxyId ? star.vy || 0 : 0;
     } else hoverVelocity(target, out);
     return out;
 }
@@ -788,6 +800,10 @@ function reaimForeignTarget(focus, goal) {
     return true;
 }
 function flyFocus(fv) {
+    if (typeof fv === "string" && fv.startsWith("galaxy:")) {
+        if (approachGalaxy(fv.slice(7))) unlockBodyPrediction();
+        return;
+    }
     const from = cam.dist;
     setFocus(fv);
     unlockBodyPrediction();
@@ -1058,7 +1074,15 @@ function targetPickRadius(target, pos) {
     const r = target === BODY_EARTH ? R_EARTH * K : target === BODY_MOON ? R_MOON * K : target === BODY_SUN ? SUN_RADIUS : PL[target].R * K;
     return Math.max(target === BODY_SUN ? 52 : 24, Math.min(target === BODY_SUN ? 92 : 54, r / Math.max(1e-9, d) * 1500 + 18));
 }
-function screenDistance(pos, x, y, w, h, out) {
+function screenDistance(pos, x, y, w, h, out, kind = "local") {
+    // At galaxy distances perspective division alone can put a star behind
+    // the eye on top of a visible disk. Match the guide's observer reach
+    // and test the forward half-space before the lossy NDC depth check.
+    if (G.uiMode === "observe") {
+        if (!observerLabelAllowed(camera.position.distanceTo(pos) / K, kind)) return Infinity;
+        const e = camera.matrixWorld.elements, c = camera.position;
+        if ((pos.x - c.x) * e[8] + (pos.y - c.y) * e[9] + (pos.z - c.z) * e[10] >= 0) return Infinity;
+    }
     const pr = projectTo(pos, w, h, out);
     return pr ? Math.hypot(pr[0] - x, pr[1] - y) : Infinity;
 }
@@ -1074,7 +1098,7 @@ function pickSceneTarget(clientX, clientY) {
         if (d < targetPickRadius(BODY_EARTH, earthG.position) && d < bestD) { best = BODY_EARTH; bestD = d; }
     }
     if (!WORLD.sunDestroyed) {
-        d = screenDistance(sunCore.position, x, y, w, h, pickProject);
+        d = screenDistance(sunCore.position, x, y, w, h, pickProject, "stellar");
         if (d < targetPickRadius(BODY_SUN, sunCore.position) && d < bestD) { best = BODY_SUN; bestD = d; }
     }
     if (!WORLD.moonDestroyed) {
@@ -1096,32 +1120,43 @@ function pickSceneTarget(clientX, clientY) {
     for (let i = 0; i < BH.n; i++) {
         const pos = bhScenePos(i, _pickProbePos);
         const target = bhFocusValue(i);
-        d = screenDistance(pos, x, y, w, h, pickProject);
+        d = screenDistance(pos, x, y, w, h, pickProject, "stellar");
         if (d < targetPickRadius(target, pos) && d < bestD) { best = target; bestD = d; }
     }
     if (cam.dist > LY_SCENE * .001) {
         for (let i = 0; i < STARS.length; i++) {
-            d = screenDistance(starScenePos(i, _pickProbePos), x, y, w, h, pickProject);
+            d = screenDistance(starScenePos(i, _pickProbePos), x, y, w, h, pickProject, "stellar");
             if (d < starPickRadius() && d < bestD) { best = starFocusValue(i); bestD = d; }
         }
         for (const star of [...ACTIVE_STARS, ...foreignCameraStars()]) if (star.procedural || star.activeCatalog || star.formedStar) {
-            d = screenDistance(activeStarScenePos(star, _pickProbePos), x, y, w, h, pickProject);
+            d = screenDistance(activeStarScenePos(star, _pickProbePos), x, y, w, h, pickProject, "stellar");
             if (d < starPickRadius() && d < bestD) { best = activeStarFocusValue(star); bestD = d; }
         }
     }
     return best;
 }
 renderer.domElement.addEventListener("pointerdown", e => {
-    if (e.button === 0) pickDown = { x: e.clientX, y: e.clientY, t: performance.now() };
+    // The second contact cancels the entire tap, even if either finger
+    // moves less than the click threshold before release.
+    pickDown = e.button === 0 && ownsSinglePointer(e.pointerId)
+        ? { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now() } : null;
 });
 renderer.domElement.addEventListener("pointerup", e => {
-    if (!pickDown || e.button !== 0 || G.cabin) { pickDown = null; return; }
+    if (!pickDown || pickDown.id !== e.pointerId || !ownsSinglePointer(e.pointerId) || e.button !== 0 || G.cabin) {
+        pickDown = null;
+        return;
+    }
     const moved = Math.hypot(e.clientX - pickDown.x, e.clientY - pickDown.y);
     const shortClick = moved < 7 && performance.now() - pickDown.t < 420;
     pickDown = null;
     if (!shortClick) return;
     const target = pickSceneTarget(e.clientX, e.clientY);
     if (target !== BODY_NONE) focusTarget(target, renderQuality.mobile);
+    else if (G.uiMode === "observe" && cam.dist > LY_SCENE * .2) {
+        const rect = renderer.domElement.getBoundingClientRect();
+        const id = pickGalaxy(camera, e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height);
+        if (id) flyFocus("galaxy:" + id);
+    }
 });
 
 function contactBody(target, name, R, mu) {
@@ -1270,7 +1305,7 @@ function updateHover(w, h) {
             if (d < bestD) { bestD = d; best = BODY_EARTH; bestPos = _hoverBestPos.copy(earthG.position); }
         }
         if (!WORLD.sunDestroyed) {
-            d = screenDistance(sunCore.position, lastPtr[0], lastPtr[1], w, h, hoverProject);
+            d = screenDistance(sunCore.position, lastPtr[0], lastPtr[1], w, h, hoverProject, "stellar");
             if (d < bestD) { bestD = d; best = BODY_SUN; bestPos = _hoverBestPos.copy(sunCore.position); }
         }
         if (!WORLD.moonDestroyed) {
@@ -1284,18 +1319,18 @@ function updateHover(w, h) {
         }
         for (let i = 0; i < BH.n; i++) {
             const pos = bhScenePos(i, _hoverProbePos);
-            d = screenDistance(pos, lastPtr[0], lastPtr[1], w, h, hoverProject);
+            d = screenDistance(pos, lastPtr[0], lastPtr[1], w, h, hoverProject, "stellar");
             if (d < bestD) { bestD = d; best = bhFocusValue(i); bestPos = _hoverBestPos.copy(pos); }
         }
         if (cam.dist > LY_SCENE * .001) {
             for (let i = 0; i < STARS.length; i++) {
                 const pos = starScenePos(i, _hoverProbePos);
-                d = screenDistance(pos, lastPtr[0], lastPtr[1], w, h, hoverProject);
+                d = screenDistance(pos, lastPtr[0], lastPtr[1], w, h, hoverProject, "stellar");
                 if (d < bestD) { bestD = d; best = starFocusValue(i); bestPos = _hoverBestPos.copy(pos); }
             }
             for (const star of [...ACTIVE_STARS, ...foreignCameraStars()]) if (star.procedural || star.activeCatalog || star.formedStar) {
                 const pos = activeStarScenePos(star, _hoverProbePos);
-                d = screenDistance(pos, lastPtr[0], lastPtr[1], w, h, hoverProject);
+                d = screenDistance(pos, lastPtr[0], lastPtr[1], w, h, hoverProject, "stellar");
                 if (d < bestD) { bestD = d; best = activeStarFocusValue(star); bestPos = _hoverBestPos.copy(pos); }
             }
         }
@@ -1312,8 +1347,7 @@ function updateHover(w, h) {
         _hv.vx = eph.earthVx + BH.vx[bi];
         _hv.vy = eph.earthVy + BH.vy[bi];
     } else if (stellarTarget(best)) {
-        _hv.vx = 0;
-        _hv.vy = 0;
+        velocityForTarget(best, _hv);
     } else hoverVelocity(best, _hv);
     const v = Math.hypot(_hv.vx, _hv.vy);
     const st = stellarTarget(best);
@@ -2312,7 +2346,7 @@ function frameStep() {
     // star formation of cosmicEra.js; its sprite and Andromeda's use the same.
     const era = eraModulation(G.t);
     const mwEvo = evolutionAt(4, cosmicTimeGyr(G.t), _mwEvo);
-    const mwLum = 0.04 * era.blueFrac + 0.96 * mwEvo.passive;
+    const mwLum = mergerLuminosity(era, mwEvo);
     // Observer time: the Galaxy and Andromeda as they were when the light now
     // arriving left them (M31 on its trajectory at its retarded time).
     const tMwRet = G.t - mwDistScene / K / C_LIGHT;
@@ -2329,29 +2363,29 @@ function frameStep() {
     // run, a uniform ramp stands in.
     const tides = mergerKeepAt(tMwRet / GYR_S, tM31Ret / GYR_S);
     updateGalaxyVolume(camera, G.t, era, tides ? tides.mwBins : mergeFrac, 1 - mwSprite, mwEvo.passive, advanced);
-    updateCosmicLayer();
+    updateCosmicLayer(tidesPhot ? mwSprite : 0, tides?.mwTotal);
     if (cosmicView) updateHoleBeacons(camera);
     // one exposure for stars and diffuse light: lowered where the Galaxy's
     // own light would clip (render/galaxyVolume.js, METER_TARGET)
     stellarExposure.value = Math.min(stellarExposure.value, galaxyVolumeExposureCap());
-    const mwSpriteDisk = MW_LIGHT.halo + MW_DISK_OF_TOTAL;
     updateGalaxyPopulation(camera, {
         tSim: G.t, overview: !!G.cosmicOverview, gcScene, exposure: stellarExposure.value, pxScale: viewportSize.pxScale, viewport: [viewportSize.w, viewportSize.h],
         dpr: renderer.getPixelRatio(), maxPointPx: MAX_POINT_PX,
         mwKeep: mwSprite, mergeMorph: mergeFrac, m31Mpc, mwLum,
-        mwDiskKeep: tides ? (MW_LIGHT.halo + MW_DISK_OF_TOTAL * tides.mwTotal) / mwSpriteDisk : 1 - mergeFrac,
+        mwDiskKeep: tides ? 1 - (1 - tides.mwTotal) * tidesPhot.mwDiskShare : 1 - mergeFrac,
         m31DiskKeep: tides ? tides.m31 : 1 - mergeFrac,
     });
     if (!tidesPhot) {
         const mp = mergerParticipants();
         if (mp) tidesPhot = {
+            // The MW sprite's envelope also contains halo light.
+            mwDiskShare: MW_DISK_OF_TOTAL / (1 - mp.mw.bulge),
             m31HKpc: mp.m31.hKpc,
             mwL: Math.pow(10, -0.4 * (mp.mw.MV - 4.83)) * MW_DISK_OF_TOTAL, mwBV: mp.mw.bv,
             m31L: Math.pow(10, -0.4 * (mp.m31.MV - 4.83)) * (1 - mp.m31.bulge), m31BV: mp.m31.bv,
         };
     }
-    // the debris only exists from ~3.5 Gyr on: simulate it (~2 s in a
-    // worker) once the clock heads that way
+    // The first debris frame is at +3.5 Gyr. Warm the worker in advance.
     if (tidesPhot && G.t > GYR_S) startMergerTides({ m31HKpc: tidesPhot.m31HKpc });
     updateMergerTides(camera, { tMwGyr: tMwRet / GYR_S, tM31Gyr: tM31Ret / GYR_S, gcScene, lum: mwLum, red: mergeFrac, phot: tidesPhot });
     // The Sun's point and evolving photosphere: every view, not only near it.

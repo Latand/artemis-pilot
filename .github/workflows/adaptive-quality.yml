@@ -5,6 +5,7 @@ on:
       - 'src/**'
       - 'index.html'
       - 'scripts/verify-pages-startup.mjs'
+      - 'scripts/verify-navigation-guides.mjs'
       - 'scripts/*adaptive-quality*'
       - 'scripts/*context-loss*'
       - '.github/workflows/adaptive-quality.yml'
@@ -29,6 +30,7 @@ jobs:
       - run: npm run smoke:adaptive-quality && npm test && npm run smoke:determinism && npm run build
       - run: npx playwright install --with-deps chromium
       - run: node scripts/verify-pages-startup.mjs
+      - run: node scripts/verify-navigation-guides.mjs
       - run: npm run verify:adaptive-quality && npm run verify:context-loss && npm run smoke:saves
       - uses: actions/upload-artifact@v4
         if: always()

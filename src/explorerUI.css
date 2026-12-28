@@ -164,10 +164,22 @@ body.compact-explorer #gasActions select { min-height:44px; }
 #bhSizeRail[hidden] { display:none!important; }
 
 #exploreSystem[hidden], #exploreSystem button[hidden] { display:none; }
-/* On laptop widths the centered dock crosses the system-navigation column.
-   Match the inspector's existing two-column layout while these controls show. */
-@media (min-width:1101px) and (max-width:1352px) {
- body.mode-observe:not(.compact-explorer):not(.mode-xr):not(.mode-cabin):not(.mode-clean):has(#exploreSystem:not([hidden])) #timeDock {
-  left:auto;right:24px;transform:none;width:min(740px,calc(100vw - 350px));
- }
+#exploreStarMotion button:disabled { opacity:.5; cursor:default; }
+#exploreObject { overflow-wrap:anywhere; }
+/* Leave room for the measured destination column throughout a flight,
+   including the interval before a host star has been selected. */
+body.mode-observe:not(.compact-explorer):not(.mode-xr):not(.mode-cabin):not(.mode-clean) #timeDock {
+ left:max(calc(50% - 370px),calc(var(--explore-panel-right,306px) + 20px));
+ width:min(740px,calc(100vw - var(--explore-panel-right,306px) - 44px));
+ transform:none;
+}
+body.mode-observe:not(.compact-explorer) #exploreCamera {
+ left:max(50%,calc(var(--explore-panel-right,306px) + 204px));
+}
+body.mode-observe:not(.compact-explorer) #cosmicScale {
+ top:auto;left:auto;right:24px;transform:none;
+ bottom:calc(var(--time-dock-height) + 36px);
+}
+@media(max-width:1000px) {
+ body.mode-observe:not(.compact-explorer) #cosmicScale { bottom:calc(var(--time-dock-height) + 108px); }
 }

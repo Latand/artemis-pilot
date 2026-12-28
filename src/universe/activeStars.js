@@ -1,5 +1,7 @@
 import { journalRevision } from './universeJournal.js';
+import { galaxyCatalogRevision } from './galaxyRegistry.js';
 import { foreignStarById, isForeignStarId, updateForeignStar, sampleForeignStars } from './foreignStars.js';
+import { proceduralBinary, binarySeparationAt } from "./stellarBinary.js";
 import { catalogIdentityKeys } from "./catalogIdentity.js";
 import { catalogEvalTime, catalogMotionFor, updateCatalogStar } from "./catalogMotion.js";
 import { syncGalacticFrame, registerActivePositionPublisher } from "./galacticClock.js";
@@ -24,8 +26,8 @@ import { tier1MassFor } from "./athygTier1.js";
 // since every star's own precise epicyclic speed varies and computing it
 // exactly per-star would defeat the point of a cheap cadence). At 1x warp
 // this bucket only advances once every ~19.6 years —
-// imperceptible for one flight session, so procedural/pinned stars stay
-// visually static as expected. At high time-warp (e.g. Gyr/s) the bucket
+// imperceptible for one flight session. Binary phase is evaluated separately
+// at exact time. At high time-warp (e.g. Gyr/s) the bucket
 // advances many times between frames, so every refreshActiveStars call lands
 // in a new bucket and recomputes fresh positions, exactly when it matters.
 const POSITION_DRIFT_BUDGET_PC = 0.001;
@@ -39,10 +41,9 @@ function simTBucket(simT) {
     // land one ulp under b)
     return Math.abs(q - r) <= 1e-9 * Math.max(1, Math.abs(r)) ? r : Math.trunc(q);
 }
-// Every path (flight, landed, UI) evaluates moving stars at the START of the
-// bucket (toward zero), never at whichever instant a refresh happened to run:
-// positions are then a pure function of the bucket, the paths agree, and
-// |t| below one bucket is exactly the epoch/catalog position.
+// Flight, landed and UI paths evaluate Galactic guide positions at the
+// start of the bucket (toward zero). Only internal binary phase, formed
+// stars and foreign objects need the exact clock within that bucket.
 export const activeStarEvalTime = catalogEvalTime;
 
 let LAST_EVAL_T = 0;
@@ -69,7 +70,6 @@ function sunAt(tq) {
 const GAL_POS_SCRATCH = [0, 0, 0];
 const EQ_POS_SCRATCH = [0, 0, 0];
 const SHIP_GAL = [0, 0, 0];
-const COMP_A = [0, 0, 0], COMP_B = [0, 0, 0];
 
 // 25-60 pc M-dwarf ACTIVE density is intentionally delegated to the tier-1
 // visual layer (per-shell floor asserted in smoke-local-tier); follow-up WP
@@ -105,6 +105,7 @@ export function activeStarSetRevision() { return ACTIVE_SET_REVISION; }
 const GRAVITY_IDS = new Set();
 const PINNED_PROC = new Map();
 let GENERATED_SEED = getSeed();
+let foreignCatalogRevision = -1, foreignJournalRevision = -1;
 function forgetStaleGeneratedSources() {
     const seed = getSeed();
     if (GENERATED_SEED === seed) return;
@@ -241,23 +242,24 @@ function proceduralPositionAt(src, tq, out) {
     return galToWorldKmFromInto(GAL_POS_SCRATCH[0], GAL_POS_SCRATCH[1], GAL_POS_SCRATCH[2], sun.x, sun.y, sun.z, out);
 }
 
-// Static birth-time separation (Sol-centred equatorial km) between a
-// procedural primary and its companion, from the seeded orientation angle
-// galaxy.js's attachCompanion drew at generation time. No per-frame orbital
-// integration this wave (task carry-forward) — the companion rigidly co-moves
-// with its primary's live position instead. A pure rotation of the
-// galactocentric separation (both ends through the same Sun).
-function companionOffsetKm(src) {
-    const c = src.companion;
-    if (!c) return null;
-    galToWorldKmFromInto(c.gx, c.gy, c.gz, SUN_GAL[0], SUN_GAL[1], SUN_GAL[2], COMP_A);
-    galToWorldKmFromInto(src.gx, src.gy, src.gz, SUN_GAL[0], SUN_GAL[1], SUN_GAL[2], COMP_B);
-    return { x: COMP_A[0] - COMP_B[0], y: COMP_A[1] - COMP_B[1], z: COMP_A[2] - COMP_B[2] };
+// The generator's guide goes through the primary's epoch position. Offset
+// its centre of mass once by f*u, then solve both motions around that centre.
+// Never use a previously displaced position as the next epoch.
+function updateBinary(star, exactT, guide) {
+    const orbit = star.binary;
+    if (!guide && orbit.t === exactT) return;
+    if (guide) for (let k = 0; k < 3; k++) orbit.guide[k] = guide[k];
+    const d = binarySeparationAt(orbit, exactT, orbit.offset);
+    star.x = orbit.guide[0] + orbit.fraction * (orbit.u[0] - d[0]);
+    star.y = orbit.guide[1] + orbit.fraction * (orbit.u[1] - d[1]);
+    star.z = orbit.guide[2] + orbit.fraction * (orbit.u[2] - d[2]);
+    star.dLy = Math.hypot(star.x, star.y, star.z) / LY_KM;
+    orbit.t = exactT;
 }
 
-function runtimeProceduralStar(src, simT = 0) {
+function runtimeProceduralStar(src, exactT) {
     const radiusKm = Math.max(0.02, src.R) * R_SUN;
-    simT = activeStarEvalTime(simT);
+    const simT = activeStarEvalTime(exactT);
     proceduralPositionAt(src, simT, EQ_POS_SCRATCH);
     const star = {
         id: src.id,
@@ -286,8 +288,11 @@ function runtimeProceduralStar(src, simT = 0) {
         flowSink: radiusKm * K,
         _posSimT: simT,
     };
-    const offset = companionOffsetKm(src);
-    if (offset) { star.companionOffset = offset; star.companionData = src.companion; }
+    if (src.companion) {
+        star.binary = proceduralBinary(src);
+        star.companionData = { ...src.companion, separationPc: star.binary.separationPc, periodDays: star.binary.period / 86400 };
+        updateBinary(star, exactT, EQ_POS_SCRATCH);
+    }
     return star;
 }
 
@@ -297,29 +302,34 @@ function runtimeProceduralStar(src, simT = 0) {
 // runtimeProceduralStar() every time. Re-derives the generator record via
 // localStarById (already cache-backed in galaxy.js) rather than storing
 // epicyclic fields on the runtime object itself.
-function repositionProceduralStar(star, simT) {
+function repositionProceduralStar(star, exactT) {
     if (isForeignStarId(star.id)) return updateForeignStar(star, FORMATION_TIME);
-    simT = activeStarEvalTime(simT);
-    if (star._posSimT === simT) return;
+    const simT = activeStarEvalTime(exactT);
+    if (star._posSimT === simT) {
+        if (star.binary) updateBinary(star, exactT);
+        return;
+    }
     const src = localStarById(star.id);
     if (!src) return;
     proceduralPositionAt(src, simT, EQ_POS_SCRATCH);
-    star.x = EQ_POS_SCRATCH[0]; star.y = EQ_POS_SCRATCH[1]; star.z = EQ_POS_SCRATCH[2];
-    star.dLy = Math.hypot(star.x, star.y, star.z) / LY_KM;
-    const offset = companionOffsetKm(src);
-    if (offset) { star.companionOffset = offset; star.companionData = src.companion; }
+    if (star.binary) updateBinary(star, exactT, EQ_POS_SCRATCH);
+    else {
+        star.x = EQ_POS_SCRATCH[0]; star.y = EQ_POS_SCRATCH[1]; star.z = EQ_POS_SCRATCH[2];
+        star.dLy = Math.hypot(star.x, star.y, star.z) / LY_KM;
+    }
     star._posSimT = simT;
 }
 
+const companionHosts = new WeakMap();
+
 // Materialises a procedural star's binary companion (if any) as its own
-// ACTIVE_STARS entry: position = primary's CURRENT position + the fixed
-// birth-time separation (see companionOffsetKm above).
+// ACTIVE_STARS entry using the same phase as the primary.
 function companionActiveStar(primary) {
-    const c = primary.companionData, off = primary.companionOffset;
+    const c = primary.companionData, off = primary.binary?.offset;
     if (!c || !off) return null;
     const radiusKm = Math.max(0.02, c.R) * R_SUN;
-    const x = primary.x + off.x, y = primary.y + off.y, z = primary.z + off.z;
-    return {
+    const x = primary.x + off[0], y = primary.y + off[1], z = primary.z + off[2];
+    const companion = {
         id: primary.id + ":B",
         name: primary.name + " B",
         catalog: "procedural-milky-way",
@@ -342,6 +352,8 @@ function companionActiveStar(primary) {
         flowC: .001 * Math.sqrt(2 * MU_S * c.mass / 1000),
         flowSink: radiusKm * K,
     };
+    companionHosts.set(companion, primary);
+    return companion;
 }
 
 // Pushes `primary`'s companion into ACTIVE_STARS if it has one, respecting
@@ -357,16 +369,30 @@ function pushCompanionIfAny(primary) {
     if (comp && !maskedByKnown(comp, STARS)) pushActive(comp, comp.id, "procedural");
 }
 
-// simT defaults to the time of the latest refreshActiveStars (the stars'
-// "now"), not the epoch.
-export function proceduralStarById(id, simT = LAST_EVAL_T) {
-    if (isForeignStarId(id)) return foreignStarById(id, FORMATION_TIME);
-    const src = localStarById(id);
-    return src ? runtimeProceduralStar(src, simT) : null;
+function companionHostId(id) {
+    return /^p:\d+:-?\d+:-?\d+:-?\d+:\w+:B$/.test(id) ? id.slice(0, -2) : "";
 }
 
-export function pinProceduralStarById(id, simT = LAST_EVAL_T) {
+// simT defaults to the time of the latest refreshActiveStars (the stars'
+// "now"), not the epoch.
+export function proceduralStarById(id, simT = FORMATION_TIME) {
+    if (isForeignStarId(id)) return foreignStarById(id, FORMATION_TIME);
+    // Companions share the primary's generator record, even after eviction.
+    const host = companionHostId(id);
+    const src = localStarById(host || id);
+    if (!src) return null;
+    const primary = runtimeProceduralStar(src, simT);
+    return host ? companionActiveStar(primary) : primary;
+}
+
+export function pinProceduralStarById(id, simT = FORMATION_TIME) {
     forgetStaleGeneratedSources();
+    const host = companionHostId(id);
+    if (host) {
+        if (!localStarById(host)?.companion) return null;
+        const primary = pinProceduralStarById(host, simT);
+        return primary ? companionActiveStar(primary) : null;
+    }
     const cached = PINNED_PROC.get(id);
     if (cached) {
         PINNED_PROC.delete(id);
@@ -401,29 +427,14 @@ function trimPinnedProcedural(keepId = "") {
 export function activeStarById(id) {
     forgetStaleGeneratedSources();
     for (const star of ACTIVE_STARS) if (activeId(star) === id) return knownDuplicateFor(star) || star;
-    return PINNED_PROC.get(id) || proceduralStarById(id, LAST_EVAL_T) || catalogStarById(id, LAST_EVAL_T);
+    return PINNED_PROC.get(id) || proceduralStarById(id) || catalogStarById(id, LAST_EVAL_T);
 }
 
-// A companion's id is always "<primaryId>:B" (see companionActiveStar below),
-// never its own generator record, so activeStarById's normal fallbacks
-// (PINNED_PROC.get/proceduralStarById/catalogStarById) can't resolve one on
-// their own — only pushCompanionIfAny materializes it, and only once its
-// primary is active. Falling back to deriving the companion straight from
-// its primary here means focus resolution works even on the very first call
-// (before refreshActiveStars has had a chance to push the companion into
-// ACTIVE_STARS itself).
 export function activeStarForFocus(focus) {
     const formed = /^neb:(\d+)$/.exec(String(focus));
     if (formed) return formedStarForNebula(Number(formed[1]), FORMATION_TIME);
     const id = proceduralFocusId(focus) || hygCatalogFocusId(focus);
-    if (!id) return null;
-    const direct = activeStarById(id);
-    if (direct) return direct;
-    if (id.endsWith(":B")) {
-        const primary = activeStarById(id.slice(0, -2));
-        if (primary) return companionActiveStar(primary);
-    }
-    return null;
+    return id ? activeStarById(id) : null;
 }
 
 export function getFocusedSystem(star, simT = 0) {
@@ -520,7 +531,9 @@ function proceduralStarsFor(gx, gy, gz, tq, radiusPc) {
             radiusPc,
             ACTIVE_STAR_CONFIG.proceduralLimit,
             tq,
-        ).map(src => runtimeProceduralStar(src, tq));
+        ).map(src => runtimeProceduralStar(src, FORMATION_TIME));
+    } else {
+        for (const star of PROC_CACHE.stars) if (star.binary) updateBinary(star, FORMATION_TIME);
     }
     return PROC_CACHE.stars;
 }
@@ -647,6 +660,13 @@ function rebuildGravityStars(wx, wy, wz, forcedIndex, forcedProcId, forcedCatalo
 // .decorrelatedFrameSec only the nearest decorrelatedRadiusPc is sampled.
 export function refreshActiveStars(wx = 0, wy = 0, wz = 0, focus = -1, simT = 0, frameAdvanceSec = 0) {
     forgetStaleGeneratedSources();
+    // Publishing the worker catalog or restoring an intervention can change
+    // physical membership without advancing time or moving either observer.
+    if (foreignCatalogRevision !== galaxyCatalogRevision() || foreignJournalRevision !== journalRevision()) {
+        foreignCatalogRevision = galaxyCatalogRevision();
+        foreignJournalRevision = journalRevision();
+        ACTIVE_REFRESH_KEY = ''; GRAVITY_REFRESH_KEY = ''; FAST_REFRESH.seed = undefined;
+    }
     syncGalacticFrame(simT);
     FORMATION_TIME = simT;
     // A reverse slice starting exactly at birth belongs to the pre-birth side.
@@ -710,18 +730,14 @@ export function refreshActiveStars(wx = 0, wy = 0, wz = 0, focus = -1, simT = 0,
     }
     if (forcedProcId) {
         // A companion (id "<primaryId>:B") has no generator record of its own
-        // — pinProceduralStarById/localStarById can only look up primaries —
-        // so a focus on a companion pins its PRIMARY instead; the companion
-        // then re-materializes via pushCompanionIfAny below, same as any
-        // other already-pinned primary's companion. activeStarForFocus
-        // resolves the ":B" id back out of that once the primary is active.
-        const primaryProcId = forcedProcId.endsWith(":B") ? forcedProcId.slice(0, -2) : forcedProcId;
-        const forcedProc = pinProceduralStarById(primaryProcId, simT);
+        // so keep its primary in the pool to publish both positions together.
+        const primaryProcId = companionHostId(forcedProcId) || forcedProcId;
+        const forcedProc = pinProceduralStarById(primaryProcId, FORMATION_TIME);
         if (forcedProc) { pushActive(forcedProc, forcedProc.id, "procedural"); pushCompanionIfAny(forcedProc); }
     }
     for (const [id, star] of PINNED_PROC) {
         if (ACTIVE_STARS.length >= ACTIVE_STAR_CONFIG.totalLimit) break;
-        repositionProceduralStar(star, simT);
+        repositionProceduralStar(star, FORMATION_TIME);
         pushActive(star, id, "procedural");
         pushCompanionIfAny(star);
     }
@@ -808,29 +824,34 @@ export function serializePinnedProceduralStars() {
 export function restorePinnedProceduralStars(ids = []) {
     const requested = new Set(ids || []);
     for (const id of requested) pinProceduralStarById(id);
-    return Array.from(PINNED_PROC.keys()).filter(id => requested.has(id));
+    return Array.from(requested).filter(id => {
+        const host = companionHostId(id);
+        return host ? !!PINNED_PROC.get(host)?.companionData : PINNED_PROC.has(id);
+    });
 }
 
 // Camera/cosmic cadence may defer rediscovery, never the time of objects
 // already published. At most the existing active-object budget is touched.
 registerActivePositionPublisher((t, exactT) => {
     forgetStaleGeneratedSources();
+    const clockMoved = FORMATION_TIME !== exactT;
     FORMATION_TIME = exactT;
     // Foreign objects use the exact common coordinate clock even between
     // catalog cadence buckets. Spatial discovery may still be throttled.
     for (const star of ACTIVE_STARS) if (isForeignStarId(star.id)) updateForeignStar(star, exactT);
     for (const star of PINNED_PROC.values()) if (isForeignStarId(star.id)) updateForeignStar(star, exactT);
-    if (LAST_EVAL_T === t) return;
+    if (!clockMoved) return;
+    const changedBucket = LAST_EVAL_T !== t;
     LAST_EVAL_T = t;
     for (const star of ACTIVE_STARS) {
-        if (star.activeCatalog || star.tier1) updateCatalogStar(star, t);
-        else if (star.procedural && !star.companionOf) repositionProceduralStar(star, t);
+        if (changedBucket && (star.activeCatalog || star.tier1)) updateCatalogStar(star, t);
+        else if (star.binary || (changedBucket && star.procedural && !star.companionOf)) repositionProceduralStar(star, exactT);
     }
     for (const star of ACTIVE_STARS) if (star.companionOf) {
-        const primary = ACTIVE_STARS.find(s => s.id === star.companionOf);
-        if (!primary?.companionOffset) continue;
-        const d = primary.companionOffset;
-        star.x = primary.x + d.x; star.y = primary.y + d.y; star.z = primary.z + d.z;
+        const primary = companionHosts.get(star);
+        const d = primary?.binary?.offset;
+        if (!d) continue;
+        star.x = primary.x + d[0]; star.y = primary.y + d[1]; star.z = primary.z + d[2];
         star.dLy = Math.hypot(star.x, star.y, star.z) / LY_KM;
     }
 });

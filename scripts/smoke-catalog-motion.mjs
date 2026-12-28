@@ -42,9 +42,27 @@ for (const years of [0, 1e6, 10e6, 541101036, 1e9, -1e6, -541101036, 1e6, 0]) {
     const actual = [pos[index*3]/K,-pos[index*3+2]/K,pos[index*3+1]/K];
     assert(dist(actual,xyz(star)) < Math.max(1,Math.hypot(...xyz(star))*1e-7), 'GPU named point buffer follows the source');
     for (let i=0;i<STARS.length;i++) assert(Object.is(magnitudes[i],R.curatedAbsMagV(STARS[i])), 'Motion does not change intrinsic luminosity');
+    // All pair forces, including internal binary motion, must cancel from
+    // the cohort's mass-weighted departure from its prescribed guide paths.
+    const balance = [0, 0, 0];
+    let mass = 0;
+    for (const s of STARS) if (!s.bh) {
+        const guide = M.catalogPositionAt(M.catalogMotionFor(s), M.catalogEvalTime(t));
+        for (let k = 0; k < 3; k++) balance[k] += s.mass * (xyz(s)[k] - guide[k]);
+        mass += s.mass;
+    }
+    assert(Math.hypot(...balance) / mass < 64, 'Internal forces preserve the common barycentre to float64 world precision');
     for (const comp of STARS.filter(s=>s.companion)) {
         const host=STARS.find(s=>s.name===comp.companion);
-        assert(dist(xyz(comp),xyz(host)) < 1, 'Known unresolved companions share a moving host');
+        const [orbitalYears, e] = host.name === 'ALPHA CEN A' ? [79.762, .51947] : [707.1, .4424];
+        const axis = Math.cbrt((host.mu + comp.mu) * (orbitalYears * SEC_YEAR / (2 * Math.PI)) ** 2);
+        const distance = dist(xyz(comp), xyz(host));
+        assert(distance >= axis * (1-e) - 100 && distance <= axis * (1+e) + 100,
+            'Resolved companions remain within their two-body orbital limits at every epoch');
+        const center = xyz(host).map((v, i) => v + (xyz(comp)[i] - v) * comp.mu / (host.mu + comp.mu));
+        const guide = M.catalogPositionAt(M.catalogMotionFor(host), M.catalogEvalTime(t));
+        assert(dist(center, guide) < .2 * PC_KM, 'The barycentre remains on its perturbed Galactic guide');
+        if (years === 0) assert(dist(center, guide) < 1, 'Binary barycentre returns to the original epoch within 1 km');
     }
 }
 assert.deepEqual(STARS.map(xyz),epoch,'Epoch state restored bit for bit');
@@ -74,7 +92,7 @@ const values = new Float32Array(bin.buffer,bin.byteOffset,bin.byteLength/4);
 const { ensureWorldFrameRecords } = await import('../src/universe/coords.js');
 ensureWorldFrameRecords(meta, values, meta.stride || 10, 0, 1, 2);
 H.registerHygCatalog(meta,values);
-for (const [index, name] of [[70664,'PROXIMA'],[71454,'ALPHA CEN A'],[71451,'ALPHA CEN B'],[32262,'SIRIUS A'],[8086,'TAU CETI']]) {
+for (const [index, name] of [[70664,'PROXIMA'],[71454,'ALPHA CEN A'],[71451,'ALPHA CEN B'],[103877,'61 CYGNI A'],[103881,'61 CYGNI B'],[32262,'SIRIUS A'],[8086,'TAU CETI']]) {
     for (const t of [MYR,541101036*SEC_YEAR,-MYR]) {
         A.refreshActiveStars(0,0,0,'hyg:'+index,t,2*MYR);
         assert.strictEqual(A.activeStarForFocus('hyg:'+index),STARS.find(s=>s.name===name),'Catalog aliases resolve the same curated source after dispersion');
@@ -97,7 +115,12 @@ for(const t of [MYR,541101036*SEC_YEAR,-MYR,0]) {
 }
 A.refreshActiveStars(0,0,0,'hyg:117953',MYR);
 assert(A.activeStarSetRevision()>retainedRevision,'Replacing active objects invalidates retained source-reference caches');
-const { starFromCatalogRecord, serializePromotedCatalogStars, restorePromotedCatalogStars }=await import('../src/catalogSearch.js');
+const { starFromCatalogRecord, serializePromotedCatalogStars, restorePromotedCatalogStars, findExistingCatalogStar }=await import('../src/catalogSearch.js');
+for (const [id, name] of [[103877, '61 CYGNI A'], [103881, '61 CYGNI B']]) {
+    const label = meta.labels.find(r => r[0] === id);
+    const match = findExistingCatalogStar(id, label, starFromCatalogRecord(meta, values, id, label));
+    assert.equal(STARS[match]?.name, name, 'Shared HYG names retain distinct binary components on promotion');
+}
 const index=117953,row=meta.labels.find(r=>r[0]===index),vals=new Float32Array(bin.buffer,bin.byteOffset,bin.byteLength/4);
 const promoted=starFromCatalogRecord(meta,vals,index,row); C.addRuntimeStar(promoted);
 for(const t of [0,MYR,541101036*SEC_YEAR,-MYR]) {

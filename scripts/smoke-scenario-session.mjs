@@ -14,6 +14,8 @@ resetShip();resetEphem();
 const vec={x:3,y:4,z:5,toArray(){return[this.x,this.y,this.z];},fromArray(a){[this.x,this.y,this.z]=a;},set(x,y,z){Object.assign(this,{x,y,z});}};
 const m=globalThis.__scenarioMock={cam:{yaw:1,pitch:.4,dist:80,distTarget:null,tgt:vec},camera:{aspect:1.6},AP:{mode:'travel',target:3,phase:'coast'},REL:{active:false,phase:'off'},neb:[[1,2,3]],enc:{v:1},shipVisuals:{enabled:true,strength:1},log:{entries:[{id:'prior-discovery'}]},jump:false,listeners:new Set()};
 const mock={
+ './universe/galaxySnapshot.js':`import {resolveCatalogGalaxies as real} from '${new URL('../src/universe/galaxySnapshot.js',import.meta.url)}';
+    export const resolveCatalogGalaxies = data => globalThis.__scenarioMock.catalogDelay ?? real(data);`,
  './scene.js':`export const {cam,camera}=globalThis.__scenarioMock;export const viewportSize={w:1366,h:900};`,
  './autopilot.js':`export const AP=globalThis.__scenarioMock.AP; export function apOff(){AP.mode='off';}`,
  './relState.js':`export const REL=globalThis.__scenarioMock.REL;export function relResetState(){REL.active=false;REL.phase='off';}`,
@@ -175,4 +177,30 @@ for(const badValue of [null,0,1,'true','false',[],{}]) {
 const alive=JSON.parse(observerSave);alive.g.dead=false;localStorage.setItem(slot,JSON.stringify(alive));assert(await saves.loadState());
 assert.equal(G.observerMode,false,'An alive ship cannot restore a dead-ship observer mode');
 console.log('Real quickload preserves completed observers; ordinary/legacy delayed entry, invalid flags and old-code negative pass');
+// A slow external-galaxy save must not take control after a newer command.
+let replacements = 0;
+window.addEventListener('ap:replace-universe', () => replacements++);
+for (const command of ['load', 'save', 'restart']) {
+    localStorage.setItem(slot, differentUniverseSave);
+    let publish;
+    m.catalogDelay = new Promise(resolve => { publish = resolve; });
+    const stale = saves.loadState();
+    m.catalogDelay = null;
+    if (command === 'load') {
+        localStorage.setItem(slot, returnSave);
+        assert(await saves.loadState());
+    } else if (command === 'save') {
+        assert(saves.saveState());
+    } else {
+        assert.match(mainSource, /function restart\(\)\s*\{\s*cancelPendingLoad\(\);/);
+        saves.cancelPendingLoad();
+        reboot();
+    }
+    const count = replacements, prior = cameraSnapshot(), time = G.t;
+    publish(true);
+    assert.equal(await stale, false, 'superseded by ' + command);
+    assert.equal(replacements, count, 'stale load cannot end a newer excursion');
+    assert.equal(cameraSnapshot(), prior);
+    assert.equal(G.t, time);
+}
 hook.deregister();console.log('Scenario ready/start/pause/resume/restart/exit, interruption and full return snapshot checks passed');

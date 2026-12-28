@@ -224,7 +224,8 @@ export function updateCatalogStars(observerX, observerY, observerZ) {
         hidePromotedTwins();
     }
     const layer = state.named;
-    const t = catalogEvalTime(galacticFrameTime());
+    // Resolved binaries can move while the far-field catalog clock is unchanged.
+    const t = galacticFrameTime();
     const old = layer?.anchor;
     const observer = Number.isFinite(observerX) && Number.isFinite(observerY) && Number.isFinite(observerZ);
     const moved = observer && (!old || old.x !== observerX || old.y !== observerY || old.z !== observerZ);

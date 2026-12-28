@@ -12,7 +12,7 @@ import { dotTexture } from "./textures.js";
 import { renderQuality, scene, camera, viewportSize } from "./scene.js";
 import { smooth01 } from "./format.js";
 import { getExploredHost } from "./universe/exploredSystem.js";
-import { ACTIVE_STARS, activeStarsTime, activeForeignStarsStamp, activeStarSetRevision } from "./universe/activeStars.js";
+import { ACTIVE_STARS, activeStarsTime, activeStarsExactTime, activeForeignStarsStamp, activeStarSetRevision } from "./universe/activeStars.js";
 import { applyTerrellToMaterial } from "./relView.js";
 import { holeRoot, makeHoleOptics, updateHoleOptics } from "./holeOptics.js";
 import { namedHoleAppearance } from "./render/holeAppearance.js";
@@ -201,7 +201,7 @@ export function buildStars() {
 
 const _procPos = new THREE.Vector3();
 const _lastActiveVisualSync = new THREE.Vector3();
-let activeVisualSynced = false;
+let activeVisualSynced = false, activeVisualRevision = -1;
 let activeVisualSyncAge = Infinity, lastExploredVisualId = "";
 const activeVisualKeep = new Set();
 const activeVisualCands = [];
@@ -210,6 +210,15 @@ function syncActiveStarVisuals(camera, dtR = 0) {
     const exploredHost = getExploredHost();
     const exploredId = exploredHost ? starVisualId(exploredHost) : "";
     activeVisualSyncAge += dtR;
+    // A new active set can replace a binary record before the next visual
+    // discovery pass. Keep existing photospheres on the live force sources.
+    if (activeVisualRevision !== activeStarSetRevision()) {
+        activeVisualRevision = activeStarSetRevision();
+        for (const star of ACTIVE_STARS) if (star.binary || star.companionOf) {
+            const entry = entryById.get(star.id);
+            if (entry) entry.star = star;
+        }
+    }
     const moved = activeVisualSynced ? camera.position.distanceTo(_lastActiveVisualSync) : Infinity;
     if (activeVisualSyncAge < ACTIVE_VISUAL_SYNC_S && moved < ACTIVE_VISUAL_MOVE_SYNC && exploredId === lastExploredVisualId) return;
     activeVisualKeep.clear();
@@ -254,7 +263,7 @@ function syncActiveStarVisuals(camera, dtR = 0) {
 // All procedural and HYG active stars as one point layer, re-synced whenever the
 // active set or its evaluation time changes. Camera-relative offsets keep
 // float32 precision independent of the distance to the Sun.
-const activeProc = { mesh: null, capacity: 0, sig: "" };
+const activeProc = { mesh: null, capacity: 0, sig: "", hasBinary: false, positionTime: NaN };
 const pooledCatalogRows = new Set();
 export function syncActiveProceduralPoints() {
     const pointStars = [...ACTIVE_STARS];
@@ -263,10 +272,12 @@ export function syncActiveProceduralPoints() {
     const n0 = pointStars.length;
     const sig = activeStarSetRevision() + ":" + (explored?.id || "") + ":" + activeForeignStarsStamp() + ":" + activeStarsTime() + ":" + n0 + ":" + (n0 ? pointStars[0].id || pointStars[0].name : "") + ":" + (n0 ? pointStars[n0 - 1].id || pointStars[n0 - 1].name : "");
     if (sig === activeProc.sig) {
-        if (activeProc.mesh && !activeProc.mesh.position.equals(camera.position)) placeActivePoints(pointStars);
+        const orbitalMotion = activeProc.hasBinary && activeProc.positionTime !== activeStarsExactTime();
+        if (activeProc.mesh && (orbitalMotion || !activeProc.mesh.position.equals(camera.position))) placeActivePoints(pointStars);
         return;
     }
     activeProc.sig = sig;
+    activeProc.hasBinary = pointStars.some(star => star.binary);
     let n = 0;
     const nextRows = new Set();
     for (const s of pointStars) {
@@ -315,6 +326,7 @@ export function syncActiveProceduralPoints() {
 }
 
 function placeActivePoints(stars) {
+    activeProc.positionTime = activeStarsExactTime();
     const attr = activeProc.mesh.geometry.attributes.position;
     const cx = camera.position.x / K, cy = -camera.position.z / K, cz = camera.position.y / K;
     let i = 0;
@@ -397,6 +409,11 @@ export function updateStars(camera, dtR) {
             // The point (catalogStars.js curated layer, or e.point for an
             // active star) fades 0.75 -> 3 px as the photosphere resolves.
             const rScene = e.star.R * K;
+            if (e.star.galaxyId) {
+                const surface = e.photosphere.material.userData.photosphere;
+                surface.uniforms.uSurfaceGain.value = surface.profile.opticalGain * e.star.galaxyLight;
+                e.absMag = activeAbsMagV(e.star, e.tempK);
+            }
             e.photosphere.scale.setScalar(e.star.R / e.initialRadiusKm);
             const radiusPx = rScene * pxScale / Math.max(rScene, d);
             const disk = THREE.MathUtils.smoothstep(radiusPx, .75, 3);

@@ -1,4 +1,10 @@
-# Continuous Andromeda travel: first vertical slice of #46
+# Continuous Andromeda travel
+
+This page records the original M31 implementation and its validation history.
+See [catalog-wide galaxy travel](galaxy-catalog-travel/README.md) for the
+current controls, shared coordinates, intervention model and test coverage.
+
+## First vertical slice of #46
 
 This change is **partial #46**. It must not close #46, #20, #18 or the mutual-gravity work in #45.
 

@@ -35,7 +35,7 @@
 // camera-relative positions stay exact at any distance.
 import * as THREE from "three";
 import { coarsenGalaxyWells, flowMassFromMagnitude } from '../flowScaleMath.js';
-import { MERGER } from '../universe/localGroupOrbit.js';
+import { LOCAL_GROUP_TOTALS } from '../universe/darkHalos.js';
 import { TIDES } from '../universe/mergerTides.js';
 import { galaxySeed, galaxyNoisePixels, needsGalaxyQuads, MORPH_VARYINGS, MORPH_GLSL } from "./galaxyMorphology.js";
 import { galaxyScreenBounds, galaxyVisibleColumnWeight, galaxyInteriorMeterBoost, RESOLVED_VARYINGS, RESOLVED_GLSL } from "./galaxyResolved.js";
@@ -49,6 +49,8 @@ import { buildLightConeTable, lnScaleFactorAt, cosmicTimeGyr, COSMO, H0_PER_GYR 
 import { evolutionTable, EVOLUTION_NT, EVOLUTION_T, GALAXY_EVOLUTION_GLSL } from "../universe/galaxyEvolution.js";
 import { andromedaDiskFrame } from "../universe/mergerTides.js";
 import { galacticToWorld } from "../universe/coords.js";
+import { beginGalaxyCatalog, failGalaxyCatalog, publishGalaxyCatalog } from "../universe/galaxyRegistry.js";
+import { galaxyHit } from "./galaxyPicking.js";
 import { PERF, markPerf } from "../perf.js";
 
 const LC_N = 512;
@@ -74,7 +76,8 @@ uniform vec3 uCamRel;
 uniform mat3 uWorldToView;
 uniform sampler2D uLightCone;
 uniform float uChiMax, uAObs, uMpcScene, uFarClamp, uPxScale, uGainExposure, uMwKeep, uMergeMorph, uCull;
-uniform float uMwDiskKeep, uM31DiskKeep;
+uniform float uMwDiskKeep, uM31DiskKeep, uDebrisMix;
+uniform vec2 uPairGas;
 uniform vec2 uViewport;
 uniform float uMaxPointPx, uDpr;
 uniform float uLnAObs, uMwLum;
@@ -123,7 +126,7 @@ void offscreen() {
     vCenterH=vec3(0.0,0.0,-1.0); vAxisV=vec3(0.0,0.0,1.0); vBasisV=vec3(1.0,0.0,0.0);
     vPhysical=vec4(1.0); vFacePeak=vec2(0.0); vNdc=vec2(2.0); vRayProjection=vec4(1.0,1.0,0.0,0.0);
 #endif
-    vMorph = vec4(0.0); vDiskFrame = vec3(1.0, 0.0, 1.0);
+    vProfile = vec2(1.0,0.0); vMorph = vec4(0.0); vDiskFrame = vec3(1.0, 0.0, 1.0);
     vAB = vec4(1.0); vW = vec2(0.0); vColor = vec3(0.0); vLane = 0.0; vExt = 1.0;
 #ifdef GAL_POINTS
     vRot = vec2(1.0, 0.0); vHalf = 0.0; gl_PointSize = 0.0;
@@ -135,6 +138,11 @@ void main() {
     float flagMerge = step(99.0, T);
     T -= 100.0 * floor((T + 5.5) / 100.0);
     float keep = mix(1.0, uMwKeep, flagMw);
+    float retained = flagMerge > .5 ? mix(uM31DiskKeep, uMwDiskKeep, flagMw) : 1.0;
+    float stripped = 1.0-retained;
+    // Fold point-sized debris and young light back into the same host.
+    // A pair fully resolved in the tidal pass has no extra sprite light.
+    float extra = flagMerge * mix(uPairGas.y, uPairGas.x, flagMw) * (1.0-uDebrisMix);
     if (keep <= 0.001) { offscreen(); return; }
     // --- light cone: comoving separation to the unit centre -> emission epoch
     vec3 rel = aUnit - uCamRel;
@@ -159,7 +167,7 @@ void main() {
         float L0 = pow(10.0, -0.4 * (aPhot.x - 4.83)) * evo.x;
         float r0 = ratio * ratio;
         float boost = uBeta > 0.0 ? 64.0 : 1.0;
-        if (L0 / (12.566370614 * dPc0 * dPc0) * uPxScale * uPxScale * r0 * r0 * uGainExposure * keep * boost / 3.5343 < uCull) { offscreen(); return; }
+        if (L0 / (12.566370614 * dPc0 * dPc0) * uPxScale * uPxScale * r0 * r0 * uGainExposure * keep * (1.0 + extra) * boost / 3.5343 < uCull) { offscreen(); return; }
     }
     // relativistic aberration + Doppler for a moving camera (relView.js);
     // applied to the unit direction: |position|^2 overflows float32 past
@@ -175,11 +183,11 @@ void main() {
     if (-dirV.z<=0.0) { offscreen(); return; }
 #endif
     // --- shape: oblate body, symmetry axis n, intrinsic axis ratio q0
-    // (the merging pair keeps its own shapes: the disk light the tide pulls
-    // out is drawn as debris by render/mergerTidesRender.js and leaves the
-    // sprite through uMwDiskKeep / uM31DiskKeep; uMergeMorph only reddens)
+    // Loss of initially circular orbits is a heating proxy. Thicken
+    // the surviving light and compact its radial envelope outside-in.
+    // Keep the bulge and the original disk coordinates for arms/dust.
     float morph = uMergeMorph * flagMerge;
-    float q0 = aShape.w;
+    float q0 = mix(aShape.w, .72, stripped);
     float bulge = aPhot.w;
     vec3 n = normalize(uWorldToView * aShape.xyz);
     vec3 l = dirV;
@@ -196,12 +204,14 @@ void main() {
     float spheroid = step(0.985, bulge);
     // spirals: disk (h) + bulge (exp. scale 0.12 h, rounder); spheroids: core
     // (0.1 Re) + envelope (0.7 Re), a two-exponential de Vaucouleurs stand-in.
-    float a1 = mix(h, 0.7 * h, spheroid) * pxPerKpc;
+    float radialScale = mix(1.0,.7,spheroid) * mix(1.0, sqrt(max(.2,retained)), uDebrisMix);
+    float a1 = h * radialScale * pxPerKpc;
+    vProfile = vec2(radialScale, (flagMerge-flagMw) * 10.0 / h);
     float a2 = mix(0.12 * h, 0.1 * h, spheroid) * pxPerKpc;
     float q2 = mix(max(q, 0.65), q, spheroid);
     float w1 = mix(1.0 - bulge, 0.65, spheroid);
     float w2 = mix(bulge, 0.35, spheroid);
-    float diskKeep = flagMerge > 0.5 ? mix(uM31DiskKeep, uMwDiskKeep, flagMw) : 1.0;
+    float diskKeep = 1.0 - stripped * uDebrisMix + extra;
     float lumKeep = w1 * diskKeep + w2;
     if (lumKeep <= 1e-6) { offscreen(); return; }
     w1 *= diskKeep / lumKeep; w2 /= lumKeep;
@@ -297,15 +307,16 @@ void main() {
     vBasisV=uWorldToView*e1w;
 #endif
     vDiskFrame = vec3(dot(maj, uWorldToView * e1w), dot(maj, uWorldToView * e2w), dot(n, l));
-    vMorph = vec4(aSeed, T, smoothstep(2.0, 9.0, a1 * q) * (1.0 - flagMw), morph);
+    vMorph = vec4(aSeed, T, smoothstep(2.0, 9.0, a1 * q) * (1.0 - flagMw), stripped);
     vAB = vec4(A1, B1, A2, B2);
     vExt = rVis;
     vW = vec2(p1, p2);
     float zfac = 1.0 / max(ratio, 1e-6) / max(dopplerD, 1e-3);
     vColor = bvColor(mix(aPhot.y + evo.y, 0.95, morph), zfac);
+    if (extra > 0.0) vColor = mix(vColor, bvColor(-.2,zfac), w1 * extra / diskKeep);
     // edge-on spiral dust lane, only once the minor axis is resolved
     float spiral = step(0.5, T) * (1.0 - step(8.5, T)) * (1.0 - spheroid);
-    vLane = spiral * 0.75 * smoothstep(0.75, 0.97, si) * smoothstep(1.5, 4.0, a1 * q);
+    vLane = spiral * retained * 0.75 * smoothstep(0.75, 0.97, si) * smoothstep(1.5, 4.0, a1 * q);
 }`;
 
 const FRAG = /* glsl */`
@@ -329,7 +340,8 @@ ${RESOLVED_GLSL}
 void main() {
 #ifdef GAL_POINTS
     vec2 qp = (gl_PointCoord - 0.5) * vec2(2.0, -2.0) * vHalf;   // px, y up
-    vec2 vPx=vec2(dot(qp,vRot),dot(qp,vec2(-vRot.y,vRot.x)));
+    // Same handedness as mnr = cross(l,maj) on the quad path (l faces -Z).
+    vec2 vPx=vec2(dot(qp,vRot),dot(qp,vec2(vRot.y,-vRot.x)));
 #else
     vec3 ray=normalize(vec3((vNdc+vRayProjection.zw)/vRayProjection.xy,-1.0));
     vec3 l=normalize(vCenterH),n=normalize(vAxisV);
@@ -406,6 +418,8 @@ function makeShared() {
         uMergeMorph: { value: 0 },
         uMwDiskKeep: { value: 1 },
         uM31DiskKeep: { value: 1 },
+        uDebrisMix: { value: 0 },
+        uPairGas: { value: new THREE.Vector2() },
         uCull: { value: CULL },
         uStretch: { value: 0 },
         uViewport: { value: new THREE.Vector2(1280, 800) },
@@ -482,20 +496,40 @@ export function initGalaxyPopulation(parent, { seed, options } = {}) {
     const base = new URL(".", location.href).href.replace(/\/+$/, "");
     const msg = { type: "build", id: 1, base, options: { ...(options || {}), ...(seed !== undefined ? { seed } : {}) } };
     state.building = true;
+    beginGalaxyCatalog();
     try {
         state.worker = new Worker(new URL("../workers/galaxyPopulationWorker.js", import.meta.url), { type: "module" });
-        state.worker.onmessage = e => onBuilt(e.data);
-        state.worker.onerror = err => { state.error = String(err?.message || err); state.building = false; console.warn("galaxy population worker failed:", state.error); };
+        state.worker.onmessage = e => {
+            try { onBuilt(e.data); }
+            catch (err) { failBuild(err); }
+        };
+        state.worker.onerror = failBuild;
+        state.worker.onmessageerror = () => failBuild(new Error("Unreadable galaxy population"));
         state.worker.postMessage(msg);
     } catch (err) {
-        state.error = String(err?.message || err);
-        state.building = false;
+        failBuild(err);
     }
+}
+
+function failBuild(err) {
+    state.building = false;
+    state.error = String(err?.message || err);
+    failGalaxyCatalog();
+    state.worker?.terminate();
+    state.worker = null;
+    for (const mesh of state.chunks) {
+        state.group.remove(mesh);
+        mesh.geometry.dispose();
+        mesh.material.dispose();
+    }
+    state.chunks.length = 0;
+    state.catalog = state.lg = null;
+    console.warn("galaxy population worker failed:", state.error);
 }
 
 function onBuilt(m) {
     state.building = false;
-    if (m.type !== "built") { state.error = m.message || "build failed"; console.warn("galaxy population:", state.error); return; }
+    if (m.type !== "built") throw new Error(m.message || "build failed");
     state.catalog = m.catalog;
     for (const c of m.chunks) {
         const mesh = makeChunkMesh(c);
@@ -504,6 +538,7 @@ function onBuilt(m) {
         if (c.lg) initLocalGroup(c, mesh);
     }
     state.stats.buildMs = m.ms;
+    publishGalaxyCatalog(m.catalog, m.chunks, state.lg);
     state.ready = true;
     state.worker?.terminate();
     state.worker = null;
@@ -557,6 +592,33 @@ export function galaxySharedUniforms() { return state.shared; }
 // M31's GC-relative world-frame position (Mpc) at its catalog epoch, or null.
 export function andromedaCatalogMpc() {
     return state.lg?.m31Base || null;
+}
+
+// Same two samples as lightCone() in the vertex shader.
+function apparentScale(chi) {
+    const u = Math.min(LC_N - 1, chi / CHI_MAX_MPC * (LC_N - 1));
+    const j = Math.floor(u), f = u - j, lc = state.lcData;
+    return state.shared.uAObs.value * Math.exp(lc[j] * (1 - f) + lc[Math.min(j + 1, LC_N - 1)] * f);
+}
+
+// Read-only live view. Keep the catalog gid and sample the sprite's apparent
+// position in camera-relative world axes, including M31's retarded offset.
+export function localGroupDisplayMember(name) {
+    const mesh = state.lg?.mesh;
+    if (!mesh) return null;
+    const cat = state.catalog, chunk = mesh.userData.source;
+    const k = chunk.gid.findIndex(id => cat.names[cat.name[id]] === name);
+    if (k < 0) return null;
+    const i = k * 3;
+    return {
+        gid: chunk.gid[k], magnitude: chunk.phot[k * 4],
+        apparentMpc(out) {
+            const cr = mesh.material.uniforms.uCamRel.value;
+            const x = chunk.unit[i] - cr.x, y = chunk.unit[i + 1] - cr.y, z = chunk.unit[i + 2] - cr.z;
+            const scale = apparentScale(Math.hypot(x, y, z));
+            return out.set(x * scale + chunk.delta[i], y * scale + chunk.delta[i + 1], z * scale + chunk.delta[i + 2]);
+        },
+    };
 }
 
 function updateLocalGroup(m31NowMpc) {
@@ -804,6 +866,9 @@ export function updateGalaxyPopulation(camera, f) {
         EXPOSURE.fresh = false;
         EXPOSURE.auto = Math.exp(Math.log(EXPOSURE.auto) + (Math.log(target) - Math.log(EXPOSURE.auto)) * k);
     } else if (blend <= 0) { EXPOSURE.auto = Math.max(EXPOSURE.min, f.exposure); EXPOSURE.fresh = true; }
+    // A direct approach can leave the high-gain overview between metering
+    // ticks. Apply the travel ceiling on that first frame too.
+    if (!f.overview) EXPOSURE.auto = Math.min(EXPOSURE.auto, Math.max(f.exposure, 8));
     EXPOSURE.value = Math.exp(Math.log(Math.max(1e-6, f.exposure)) * (1 - blend) + Math.log(EXPOSURE.auto) * blend);
     extragalacticExposure.value = EXPOSURE.auto;
     extragalacticExposure.blend = blend;
@@ -889,6 +954,12 @@ export function galaxyPopulationStatus() {
 
 export function galaxyCatalog() { return state.catalog; }
 
+export function pickGalaxy(camera, x, y, width, height) {
+    if (!state.ready || !state.group.visible) return null;
+    return galaxyHit(state.chunks, state.shared, state.lcData, CHI_MAX_MPC,
+        camera.projectionMatrix, x, y, width, height);
+}
+
 // Bounded sample for the qualitative gravity overlay. Reuse the displayed
 // light-cone positions, including the live Local Group merger offsets, so
 // flow sources follow the same galaxies rather than their catalog epoch.
@@ -896,7 +967,7 @@ export function galaxyCatalog() { return state.catalog; }
 export function galaxyFlowSources(camera, scale, limit = 20, includeHalos = false, localGroup = null, origin = camera.position) {
     if (!state.ready) return [];
     const candidates = [];
-    const lc = state.lcData, a = state.shared.uAObs.value;
+    const a = state.shared.uAObs.value;
     let sampled = 0;
     // Rendering visibility must never select gravity sources: turning the
     // camera cannot switch off an off-screen attractor. Select around the
@@ -916,10 +987,7 @@ export function galaxyFlowSources(camera, scale, limit = 20, includeHalos = fals
         for (let i = 0; i < n; i += stride) {
             if (!mesh.userData.lg && sampled++ >= 4096) break;
             const rx = g.aUnit.getX(i) - cr.x, ry = g.aUnit.getY(i) - cr.y, rz = g.aUnit.getZ(i) - cr.z;
-            const chi = Math.hypot(rx, ry, rz);
-            const u = Math.min(LC_N - 1, chi / CHI_MAX_MPC * (LC_N - 1));
-            const j = Math.floor(u), f = u - j;
-            const factor = a * Math.exp(lc[j] * (1 - f) + lc[Math.min(j + 1, LC_N - 1)] * f);
+            const factor = apparentScale(Math.hypot(rx, ry, rz));
             const x = (rx * factor + g.aDelta.getX(i)) * MPC_SCENE;
             const y = (rz * factor + g.aDelta.getZ(i)) * MPC_SCENE;
             const z = -(ry * factor + g.aDelta.getY(i)) * MPC_SCENE;
@@ -927,16 +995,18 @@ export function galaxyFlowSources(camera, scale, limit = 20, includeHalos = fals
             if (!Number.isFinite(d) || Math.hypot(camera.position.x+x-origin.x,
                 camera.position.y+y-origin.y,camera.position.z+z-origin.z) > scale * 8) continue;
             const type = g.aT.getX(i);
-            // MW is supplied separately using its measured NFW halo.
+            // MW is supplied separately using its declared NFW halo.
             if (type > 99 && type < 199) continue;
             const mv = g.aPhot.getX(i);
-            const m31 = type >= 199 && includeHalos;
-            const core = (m31 ? TIDES.aM31Kpc * .001 : Math.max(.001, g.aPhot.getZ(i) * .003)) * MPC_SCENE;
-            const mass = m31 ? MERGER.massM31Msun : flowMassFromMagnitude(mv);
+            const gid = mesh.userData.source.gid?.[i];
+            const name = mesh.userData.lg ? state.catalog.names[state.catalog.name[gid]] : null;
+            // Each named total replaces its stellar estimate once, before grouping.
+            const known = name && Object.hasOwn(LOCAL_GROUP_TOTALS, name);
+            const core = (type >= 199 && includeHalos ? TIDES.aM31Kpc * .001 : Math.max(.001, g.aPhot.getZ(i) * .003)) * MPC_SCENE;
+            const mass = known && includeHalos ? LOCAL_GROUP_TOTALS[name] : flowMassFromMagnitude(mv);
             candidates.push({ x: camera.position.x + x, y: camera.position.y + y,
                 z: camera.position.z + z, mass, core, score: mass / Math.max(core * core, d * d),
-                id: String(mesh.userData.source.gid?.[i] ?? i),
-                label: type >= 199 ? 'Andromeda' : 'Catalog galaxies' });
+                id: String(gid ?? i), label: known ? name : 'Catalog galaxies' });
         }
     }
     const grouped = coarsenGalaxyWells(candidates, scale, origin);

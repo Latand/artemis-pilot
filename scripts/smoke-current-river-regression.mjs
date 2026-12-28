@@ -71,6 +71,11 @@ for (const [kind, { file, sha256 }] of Object.entries(currentRiverHarnesses)) {
 for (const device of ['desktop', 'mobile']) for (const suite of ['transient', 'lifecycle']) for (const kind of ['foreign', 'radiance']) {
   const cadence = kind === 'radiance' && device === 'mobile' && suite === 'lifecycle';
   const { source, substitutions, profile } = adaptCurrentRiver(kind, read('scripts/'+currentRiverHarnesses[kind].file), { device, suite });
+  const sync = source.indexOf('syncGalacticFrame(fixture.time)');
+  if (kind === 'radiance' && suite === 'transient') {
+    assert(sync > source.indexOf('state.setSimTime(') && sync < source.indexOf('for (const record of fixture.curated)'));
+    assert(source.includes('Focused star drifted from the archived river source'));
+  } else assert.equal(sync, -1);
   assert.equal(profile.qualityMode, cadence ? 'low' : 'high');
   assert.equal(profile.particleWidth, cadence ? 96 : null);
   assert.equal(profile.expectedComputeEvery, cadence ? 2 : null);

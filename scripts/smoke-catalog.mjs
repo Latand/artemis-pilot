@@ -1,30 +1,33 @@
 import { readFileSync, statSync } from "node:fs";
 import { HYG_PHYSICAL_STARS } from "../src/generated/hygPhysicalStars.js";
 import { cachedHygCatalogData, loadHygCatalogData, rememberHygCatalogData } from "../src/universe/catalogData.js";
-import {
+// The active-star graph reaches the browser debug handles in state.js.
+// Set up the same Node host as smoke-catalog-motion before evaluating it.
+globalThis.window ??= {};
+const {
   findExistingCatalogStar,
   activeNeighborhoodRows,
   restorePromotedCatalogStars,
   searchCatalogLabels,
   serializePromotedCatalogStars,
   starFromCatalogRecord,
-} from "../src/catalogSearch.js";
+} = await import("../src/catalogSearch.js");
 import { STARS } from "../src/constants.js";
-import {
+const {
   ACTIVE_STAR_CONFIG,
   ACTIVE_STARS,
   activeStarForFocus,
   activeStarStats,
   hygCatalogFocusValue,
   refreshActiveStars,
-} from "../src/universe/activeStars.js";
-import {
+} = await import("../src/universe/activeStars.js");
+const {
   hygCatalogStats,
   hygStarById,
   registerHygCatalog,
   sampleHygStarsNear,
-} from "../src/universe/hygActiveCatalog.js";
-import { strongestActiveStarWell } from "../src/universe/starDominance.js";
+} = await import("../src/universe/hygActiveCatalog.js");
+const { strongestActiveStarWell } = await import("../src/universe/starDominance.js");
 
 function assert(ok, message) {
   if (!ok) throw new Error(message);
@@ -33,6 +36,7 @@ function assert(ok, message) {
 const meta = JSON.parse(readFileSync(new URL("../public/data/hyg-stars-v41.json", import.meta.url), "utf8"));
 const binPath = new URL("../public/data/hyg-stars-v41.bin", import.meta.url);
 const bodiesSrc = readFileSync(new URL("../src/bodies.js", import.meta.url), "utf8");
+const surfaceSrc = readFileSync(new URL("../src/render/bodySurfaceMaterial.js", import.meta.url), "utf8");
 const cosmicSrc = readFileSync(new URL("../src/cosmic.js", import.meta.url), "utf8");
 const catalogDataSrc = readFileSync(new URL("../src/universe/catalogData.js", import.meta.url), "utf8");
 const catalogSearchSrc = readFileSync(new URL("../src/catalogSearch.js", import.meta.url), "utf8");
@@ -163,9 +167,10 @@ assert(
     riverSrc.includes("starFieldRelevant") &&
     riverSrc.includes("insertRiverStarPick") &&
     riverSrc.includes("ACTIVE_STARS") &&
-    // desktop river texture width traded 176 -> 124 in the WP22 redesign to
-    // offset the 2x vertex cost of curved segments (commit dc61483)
-    riverSrc.includes("renderQuality.mobile ? 136 : 124") &&
+    // The indexed river in #16 uses a separate high and software budget.
+    riverSrc.includes("renderQuality.mode === 'high' ? (renderQuality.mobile ? 96 : 124)") &&
+    riverSrc.includes("renderQuality.software ? 32 : renderQuality.mobile ? 64 : 96") &&
+    riverSrc.includes("const RIVER_QUALITY_TEXW = renderQuality.mobile ? 96 : 124") &&
     riverSrc.includes("const RIVER_DENSITY_GAIN") &&
     riverSrc.includes("river.renderShed") &&
     riverSrc.includes("if (drawCount !== river.drawCount)") &&
@@ -202,19 +207,23 @@ assert(
   "Moon photo texture and procedural color fallback should stay opt-in so default startup avoids extra image transfer and canvas generation",
 );
 assert(
-  bodiesSrc.includes('get("moonbump") === "1"') &&
-    bodiesSrc.includes("bumpMap: useMoonBump ? moonMap : null") &&
+  bodiesSrc.includes('createBodySurfaceMaterial(getBodyAppearance("MOON")') &&
+    bodiesSrc.includes("requestBodySurfaceDetail(moon.material") &&
+    surfaceSrc.includes("radiusPx < 3") &&
+    surfaceSrc.includes("material.normalMap = normal") &&
+    !bodiesSrc.includes("bumpMap:") &&
     !inputSrc.includes("requestMoonBump") &&
     !bodiesSrc.includes("moonBumpProc"),
-  "Moon bump mapping should stay opt-in so startup and focus changes avoid procedural bump generation and bump shader hitches",
+  "Moon relief should use the deferred, resolution-gated normal map without a synchronous bump texture",
 );
 assert(
   texturesSrc.includes("export function loadPlanetMap") &&
     texturesSrc.includes('const forcePlanetMaps = q.get("planetmaps") === "1"') &&
     texturesSrc.includes("new Array(PL.length).fill(null)") &&
     bodiesSrc.includes("export function requestPlanetTexture") &&
-    bodiesSrc.includes("surface.material.map = tex") &&
-    bodiesSrc.includes("old?.userData?.procedural") &&
+    bodiesSrc.includes("setBodyColorMap(surface.material, tex)") &&
+    surfaceSrc.includes("material.map = map") &&
+    surfaceSrc.includes("old !== map && old.userData?.procedural) old.dispose()") &&
     inputSrc.includes("requestPlanetTexture(f)"),
   "planet NASA maps should lazy-load on planet focus while default startup keeps procedural fallbacks",
 );
@@ -230,7 +239,7 @@ assert(
 assert(
   texturesSrc.includes('const forceSunMap = q.get("sunmap") === "1"') &&
     texturesSrc.includes('sun: forceSunMap ? tryLoad("2k_sun.jpg") : Promise.resolve(null)') &&
-    bodiesSrc.includes("photosphereMaterial(0xffffff, maps.sun)"),
+    bodiesSrc.includes("photosphereMaterial(0xffffff, maps.sun, { name: 'SUN', tempK: SUN_TEFF_K, radiusSolar: 1 })"),
   "Sun texture stays opt-in while its visible-light photosphere works without a texture",
 );
 assert(

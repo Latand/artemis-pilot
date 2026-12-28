@@ -15,6 +15,7 @@ import {
 } from "./universe/localGroupOrbit.js";
 export { mergerEpochGyr, mergerSeparationKpcAt, mergerDisruptFractionAt, mergerDebugState, andromedaOffsetMpc, localGroupBarycentreMpc };
 import { PERF, markPerf } from "./perf.js";
+import { MW_DISK_OF_TOTAL } from "./universe/mergerTides.js";
 import { galaxyVolumeEnabled } from "./render/galaxyVolume.js";
 
 // Galactic-centre position in scene units (toward Sgr A*, ~26,700 ly). The
@@ -290,12 +291,12 @@ function galacticPlaneRing(Rpc, color, opacity) {
 // The Milky Way fallback cloud (only drawn with ?galaxyvol=0) follows the
 // Galactic centre as the Sun orbits, rotates with the disk, and takes the
 // merger's disk -> spheroid disruption.
-function updateLocalGalaxyMotion() {
+function updateLocalGalaxyMotion(disruption) {
     const t = G.t;
     const gc = galacticCenterScene();
     diskRoot.position.set(gc[0] - GC_SCENE[0], gc[1] - GC_SCENE[1], gc[2] - GC_SCENE[2]);
     galaxyMotionRoot.quaternion.setFromAxisAngle(GALACTIC_NORTH_SCENE_AXIS, GALAXY_OMEGA0 * t);
-    setDisruptUniforms(mwDiskMergeUniforms, mergerDisruptFractionAt(t), eraModulation(t).redshiftTint);
+    setDisruptUniforms(mwDiskMergeUniforms, disruption, eraModulation(t).redshiftTint);
 }
 
 let fallbackGalaxyPromise = null;
@@ -412,7 +413,7 @@ export function cycleCosmicScale() {
     }
 }
 
-export function updateCosmicLayer() {
+export function updateCosmicLayer(mwSprite = 0, diskKeep) {
     // The main loop skips body updates at cosmic scales. Reset metering here
     // so an Earth close-up cannot leave the galactic sky underexposed.
     // (Beyond the Local Group the galaxy layer meters its own exposure,
@@ -432,13 +433,14 @@ export function updateCosmicLayer() {
     }
     const gal = smooth01(LY_SCENE * 40, LY_SCENE * 5000, cam.dist);
     const galaxyVisible = gal > .01;
-    updateLocalGalaxyMotion();
+    const disruption = diskKeep == null ? mergerDisruptFractionAt(G.t) : 1 - diskKeep;
+    updateLocalGalaxyMotion(disruption);
     const label = "COSMIC SCALE · " + cosmicScaleLabel();
     const bucket = [Math.round(gal * 100), galaxyVisible ? 1 : 0, label].join("|");
     // The Milky Way's own light comes from the volumetric model
     // (render/galaxyVolume.js); this point cloud remains only as the
     // fallback when that layer is disabled (?galaxyvol=0).
-    const fallback = galaxyVisible && !galaxyVolumeEnabled();
+    const fallback = galaxyVisible && !galaxyVolumeEnabled() && mwSprite < 1;
     if (fallback && !fallbackGalaxyPromise) buildFallbackGalaxy();
     root.visible = fallback;
     diskRoot.visible = fallback;
@@ -447,10 +449,14 @@ export function updateCosmicLayer() {
         const era = eraModulation(G.t);
         for (const child of galaxyRoot.children) {
             if (child.material) {
-                child.material.userData.baseOpacity = child.isPoints ? .18 + .72 * gal : .07 + .24 * gal;
+                // Minimal-quality cloud hands the same disk light to the
+                // tide. Suppress intact plane guides as those orbits disperse.
+                const cloudKeep = 1 - MW_DISK_OF_TOTAL * (1 - (diskKeep ?? 1));
+                child.material.userData.baseOpacity = (1 - mwSprite) * (child.isPoints
+                    ? (.18 + .72 * gal) * cloudKeep : (.07 + .24 * gal) * (1 - disruption));
                 applyEraToCloud(child, era);
             } else {
-                applyEraToCloud(child, { lumFactor: (.22 + .68 * gal) * era.lumFactor, redshiftTint: era.redshiftTint });
+                applyEraToCloud(child, { lumFactor: (.22 + .68 * gal) * era.lumFactor * (1 - mwSprite), redshiftTint: era.redshiftTint });
             }
         }
     }

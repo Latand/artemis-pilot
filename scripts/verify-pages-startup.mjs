@@ -17,10 +17,14 @@ const browser = await chromium.launch({
     args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
 });
 try {
-    for (const name of ['fresh', 'returning', 'recover-saved', 'no-webgl', 'no-msaa', 'first-render-error', 'missing-entry', 'missing-app']) {
+    for (const name of ['fresh', 'returning', 'recover-saved', 'catalog-retry', 'no-webgl', 'no-msaa', 'first-render-error', 'missing-entry', 'missing-app']) {
         const localStorage = [];
-        if (['returning', 'recover-saved', 'no-webgl'].includes(name)) {
+        if (['returning', 'recover-saved', 'catalog-retry', 'no-webgl'].includes(name)) {
             localStorage.push({ name: 'ap_introSeen', value: '1' });
+        }
+        const galaxyCamera = JSON.stringify({ dist: 47300000000, focus: 'galaxy:g61' });
+        if (name === 'catalog-retry') {
+            localStorage.push({ name: 'ap_uiMode', value: 'observe' }, { name: 'ap_cam', value: galaxyCamera });
         }
         if (['recover-saved', 'no-webgl'].includes(name)) {
             localStorage.push(
@@ -37,6 +41,8 @@ try {
             const errors = [];
             const requests = new Set();
             let binaryRanges = 0;
+            let releaseCatalog;
+            const catalogGate = new Promise(resolve => { releaseCatalog = resolve; });
             page.on('pageerror', error => errors.push(error.message));
             context.on('request', request => requests.add(new URL(request.url()).pathname));
             await context.route('**/*', async route => {
@@ -48,6 +54,7 @@ try {
                 }
                 if (url.origin !== origin || !url.pathname.startsWith(site)) return route.fulfill({ status: 404 });
                 const file = url.pathname.slice(site.length) || 'index.html';
+                if (name === 'catalog-retry' && file === 'data/2mrs-manifest.json') await catalogGate;
                 if ((name === 'missing-entry' && file === entry) ||
                     (name === 'missing-app' && /^assets\/main-[^/]+\.js$/.test(file))) {
                     return route.fulfill({ status: 404 });
@@ -81,6 +88,7 @@ try {
                 }
             }, { name });
             const params = name === 'recover-saved' ? '?safestart=1&quality=minimal' :
+                name === 'catalog-retry' ? '?compile=0' :
                 name === 'no-msaa' ? '?quality=high' : '';
             await page.goto(origin + site + params, { waitUntil: 'commit' });
             if (name === 'no-webgl' || name.startsWith('missing-')) {
@@ -108,7 +116,21 @@ try {
                     console.log('PASS Pages startup:', name);
                     continue;
                 }
-                if (name === 'no-msaa') {
+                if (name === 'catalog-retry') {
+                    await page.waitForFunction(() => window.__AP_FIRST_FRAME === true);
+                    assert.equal(await page.evaluate(() => window.__galaxyStatus().building), true);
+                    assert.notEqual(await page.evaluate(() => window.__G.focus), 'galaxy:g61');
+                    releaseCatalog();
+                    await page.waitForFunction(() => window.__galaxyStatus().ready);
+                    assert.notEqual(await page.evaluate(() => window.__G.focus), 'galaxy:g61', 'Late data cannot take camera control');
+                    // Real navigation exercises the outgoing page's beforeunload
+                    // handler. Do not re-seed storage or set a URL focus.
+                    await page.reload({ waitUntil: 'commit' });
+                    await page.waitForFunction(() => window.__AP_READY && window.__AP_FIRST_FRAME);
+                    assert.deepEqual(await page.evaluate(() => [
+                        window.__galaxyStatus().ready, window.__G.focus, JSON.parse(localStorage.getItem('ap_cam')).focus,
+                    ]), [true, 'galaxy:g61', 'galaxy:g61']);
+                } else if (name === 'no-msaa') {
                     assert.equal(await page.locator('#gl canvas').evaluate(canvas =>
                         canvas.getContext('webgl2').getContextAttributes().antialias), false);
                 } else {

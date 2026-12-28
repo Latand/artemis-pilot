@@ -1,6 +1,6 @@
 # Artemis Pilot
 
-Explore the Solar System, pilot a ship through gravity fields, and visit generated star systems in Andromeda. Artemis Pilot runs in your browser with Three.js, catalog data, deterministic worlds, and a mix of local dynamics and simplified large-scale models.
+Explore the Solar System, pilot a ship through gravity fields, and visit generated star systems in other galaxies. Artemis Pilot runs in your browser with Three.js, catalog data, deterministic worlds, and a mix of local dynamics and simplified large-scale models.
 
 **[Open Artemis Pilot](https://latand.github.io/artemis-pilot/)** · [Video walkthrough (MP4)](docs/media/andromeda-walkthrough.mp4) · [Controls](#controls) · [Run locally](#run-locally)
 
@@ -9,7 +9,7 @@ Explore the Solar System, pilot a ship through gravity fields, and visit generat
 ## Start here
 
 - **Explore:** choose a destination in **Places to explore**, or use **Find a world**. Drag to look, scroll to approach, and use WASD / Q/E or the on-screen movement buttons to move the camera. Exploring leaves the ship's position unchanged.
-- **Visit Andromeda:** in Explore, choose **Approach Andromeda**. Use **Stop approach**, scroll, or move to interrupt. Select a local star, then use **Next planet**, **Next moon** when available, and **Host star**. **Return toward the Milky Way** starts the return approach.
+- **Visit another galaxy.** Choose **Approach Andromeda**, click a distant galaxy, or search **Find a world** for Triangulum, LMC or G170000. Scroll, move or choose **Stop approach** to interrupt. Select a local star, then use **Next planet**, **Next moon** when available, and **Host star**. **Change host motion** lets you apply and undo an impulse. **Return toward the Milky Way** starts the return approach.
 - **Try a gravity assist:** open **Travel simulations** with Shift+S, choose **Jupiter slingshot**, then **Start flight**. The guided, engine-off encounter slows around closest approach. Pause, restart, or exit back to your previous flight. Its intended presentation is about 60 seconds; slow rendering can extend it.
 - **Pilot:** switch to Pilot for ship controls. W/S applies the forward/reverse curvature field; release translation controls to coast. J opens the cockpit, and Shift+T asks the autopilot to travel to your focused destination.
 - **Create:** place a black hole or try **Gas → Star**. The gas model can collapse or disperse according to its initial state. See [gas formation](docs/gas-star-formation.md) and [stellar integration](docs/gas-stellar-integration.md).
@@ -37,7 +37,7 @@ The same generated star and planet keep their identities when you leave, move th
 ## What is modeled
 
 - **A shared world across scales.** Solar System bodies, catalog stars, the volumetric Milky Way, the Local Group, and a large-scale galaxy catalog share a coordinate frame and clock. Explore's Andromeda approach is accelerated camera navigation; it does not simulate an intergalactic spacecraft crossing.
-- **Bounded Andromeda discovery.** The M31 provider queries at most 125 birth cells, considers at most 80 candidates per cell, and returns at most 420 stars. Camera and ship discovery remain independent. The ship retains the existing 64-source gravity cap. M31's local population uses deterministic generated systems and prescribed rigid disk rotation; mutual stellar N-body dynamics remain future work. [Travel scope](docs/continuous-galaxy-travel.md)
+- **Bounded galaxy discovery.** Each external galaxy can resolve into local stars and planetary systems. A query examines up to 125 birth cells, considers up to 80 candidates per cell and returns up to 420 stars. The camera and ship query separate neighborhoods. The ship retains its existing 64-source gravity budget. [Travel scope and screenshots](docs/galaxy-catalog-travel/README.md)
 - **Persistent systems.** A selected host, its generated planets and moons, and their surface seeds survive free-camera exploration and quicksave/quickload. Generated surfaces are illustrations; the interface distinguishes measured, inferred and modeled properties. [System identity and saves](docs/explored-systems.md)
 - **Catalog sky and procedural neighborhoods.** HYG supplies the nearby catalog sky; the AT-HYG layer streams 2,372,677 stars in tiles. A deterministic Milky Way population fills beyond the per-type catalog completeness handoff. [Catalog motion](docs/catalog-star-motion.md)
 - **Ship and gravity views.** The twin-ring ship, first-person cockpit, interruptible autopilot, predictions, gravity inspector and spacetime river expose the active local model. The curvature drive is fictional, with a bounded effective-field command and no FTL rule. [Drive model](docs/curvature-drive.md) · [Gravity inspector](docs/gravity-inspector.md)
@@ -58,7 +58,7 @@ Current limits:
 - **Stellar evolution:** Sun-only stellar evolution changes rendered state and contact radii while solar gravitational mass stays fixed. Created gas/star systems have their own documented reduced model.
 - **Gravitational waves:** merger energy bookkeeping omits waveform generation and strain propagation.
 - **Gravity scale:** bounded local active gravity; no galaxy-wide N-body integration or mutual stellar backreaction in M31's prescribed disk.
-- **Halo model:** the NFW application remains under R2 physics review. Bound-system handling suppresses much of the applied effect in disk-regime states.
+- **Halo model:** the NFW application remains under R2 physics review. Bound-system handling suppresses much of the applied effect in disk-regime states. In Explore, open **Gravity → Dark matter map** for the [Local Group overlay and comparisons](docs/dark-halos.md).
 - **Performance:** resource caps bound active work. Software-rendered browser captures establish behavior and appearance. Those route runs have not met the 50 ms transition target; hardware smoothness remains unverified. Dense gravity-flow overlays can still obscure a view.
 
 ## Controls
@@ -78,7 +78,7 @@ Current limits:
 | 1–9 | Time presets through one year per second |
 | , / . | Decrease/increase time rate, up to one billion years per second |
 | P / G / Shift+G | Trajectory prediction / gravity-flow view / constellation guides |
-| O / Shift+O | Dark-energy expansion / modeled Milky Way halo |
+| O / Shift+O | Dark-energy expansion / halo gravity for flight and flow |
 | K / L / Shift+L | Quicksave / quickload / expedition log |
 | Shift+S | Travel simulations menu |
 | H / M | Help / mute |
